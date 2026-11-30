@@ -30,7 +30,7 @@ function svd_periodos(PDO $bdd) {
 /**
  * Colegios de venta directa del período (alcance del usuario) con sus pedidos (sin anulados), fechas de venta y formatos:
  * [['id_colegio','colegio','ciudad','id_periodo','periodo','pedidos' => [['id','clave','fecha','estado','estado_txt','solicitante',
- *   'formato' => [...]|null]], 'jornadas' => [['id','fecha','hi','hf','formato' => [...]|null]], 'formatos' => [['id','consecutivo',
+ *   'formato' => [...]|null, 'devoluciones' => [['id','fecha']]]], 'jornadas' => [['id','fecha','hi','hf','formato' => [...]|null]], 'formatos' => [['id','consecutivo',
  *   'etapa','fecha_venta','reservado']], 'proxima' => fecha|null]]. Solo colegios con al menos un pedido.
  */
 function svd_listar(PDO $bdd, $idPeriodo) {
@@ -56,7 +56,8 @@ function svd_listar(PDO $bdd, $idPeriodo) {
                         'periodo' => $p['periodo'], 'pedidos' => [], 'jornadas' => [], 'formatos' => [], 'proxima' => null];
         }
         $res[$k]['pedidos'][] = ['id' => (int)$p['id'], 'clave' => 'v' . (int)$p['id'], 'fecha' => $p['fecha'], 'estado' => (int)$p['estado'],
-                                 'estado_txt' => (string)$p['estado_txt'], 'solicitante' => trim((string)$p['solicitante']), 'formato' => null];
+                                 'estado_txt' => (string)$p['estado_txt'], 'solicitante' => trim((string)$p['solicitante']), 'formato' => null,
+                                 'devoluciones' => []];
     }
     if (!$res) return [];
     $ids = implode(',', array_keys($res));
@@ -71,6 +72,19 @@ function svd_listar(PDO $bdd, $idPeriodo) {
         foreach (array_filter(explode(',', (string)$f['ids_pedidos'])) as $c) $porPedido[$c] = $fx;
     }
     foreach ($res as &$col) foreach ($col['pedidos'] as &$p) $p['formato'] = $porPedido[$p['clave']] ?? null;
+    unset($col, $p);
+
+    // Devoluciones activas de cada pedido (2026-11-30, la usuaria: documentos del pedido en la lista). Una devolución puede
+    // ser de varios pedidos (devoluciones_v.ids_pedidos / ids_pedidos_venta = 'v2114,v2119').
+    $devPorPedido = [];
+    foreach ($bdd->query("SELECT id, created_at, CONCAT_WS(',', ids_pedidos, ids_pedidos_venta) AS claves FROM devoluciones_v
+                          WHERE estado <> " . DVD_ESTADO_DEVOL_ANULADA . " AND id_colegio IN ($ids) AND (ids_pedidos IS NOT NULL OR ids_pedidos_venta IS NOT NULL)
+                          ORDER BY id") as $d) {
+        foreach (array_unique(array_filter(array_map('trim', explode(',', (string)$d['claves'])))) as $c) {
+            $devPorPedido[$c][] = ['id' => (int)$d['id'], 'fecha' => $d['created_at']];
+        }
+    }
+    foreach ($res as &$col) foreach ($col['pedidos'] as &$p) $p['devoluciones'] = $devPorPedido[$p['clave']] ?? [];
     unset($col, $p);
 
     // Fechas de venta y su formato (adopcion_vd_atendidas: el formato cuya fecha de venta coincide).
@@ -124,7 +138,8 @@ function svd_filtrar_ordenar(array $colegios, $idColegio = 0, $orden = 'proxima'
  *  - devuelto: todas las devoluciones activas del pedido (dvd_devuelto);
  *  - vendido: remisionado − devuelto (nunca negativo; null si no hay remisionado).
  * $col = una fila de svd_listar(). Devuelve ['ok','error','pedidos' => [id => ['solicitado','remisionado','devuelto','vendido',
- * 'sin_remision']], 'total' => [...]].
+ * 'sin_remision','remisiones' => [documento, ...] | null si no está entregado,'segun_solicitado' => sin remisión en WO: el
+ * remisionado es lo solicitado (regla de venta directa)]], 'total' => [...]].
  */
 function svd_resumen_unidades(PDO $bdd, array $col) {
     require_once __DIR__ . '/devoluciones_ventas_datos.php'; // dvv_detalle_varios
@@ -136,7 +151,8 @@ function svd_resumen_unidades(PDO $bdd, array $col) {
     foreach ($col['pedidos'] as $p) {
         $dev = 0;
         foreach (dvd_devuelto($bdd, $p['clave']) as $x) $dev += (int)$x['cantidad'];
-        $res['pedidos'][$p['id']] = ['solicitado' => (int)($sol[$p['id']] ?? 0), 'remisionado' => null, 'devuelto' => $dev, 'vendido' => null, 'sin_remision' => false];
+        $res['pedidos'][$p['id']] = ['solicitado' => (int)($sol[$p['id']] ?? 0), 'remisionado' => null, 'devuelto' => $dev, 'vendido' => null, 'sin_remision' => false,
+                                     'remisiones' => null, 'segun_solicitado' => false];
     }
     $entregados = array_values(array_map(fn($p) => $p['clave'], array_filter($col['pedidos'], fn($p) => $p['estado'] === DVD_ESTADO_ENTREGADO)));
     foreach (array_chunk($entregados, DVD_MAX_PEDIDOS) as $grupo) {
@@ -144,8 +160,19 @@ function svd_resumen_unidades(PDO $bdd, array $col) {
         if (!$d['ok']) return ['ok' => false, 'error' => $d['error']] + $res;
         foreach ($d['pedidos'] as $pi) {
             $x = &$res['pedidos'][(int)$pi['id']];
-            $x['remisionado'] = (int)$pi['unidades'];
             $x['sin_remision'] = !empty($pi['sin_documentos']);
+            // Remisiones / facturas de WO que se cruzaron con la OP del pedido (2026-11-30): las suyas y las de una OP agrupada
+            // que ya se contó en otro pedido ("CEUR 7757 (en V2119)": las unidades van en ese pedido). Solo lo que WO
+            // relaciona HOY con la OP; nunca lo que quedó escrito en el CRM (2026-11-30, la usuaria: el cruce debe ser real).
+            $x['remisiones'] = array_values(array_unique(array_merge(array_column($pi['documentos'], 'documento'), $pi['compartidos'] ?? [])));
+            if ($x['sin_remision'] && !$pi['compartidos']) {
+                // Regla de venta directa (2026-11-25, la usuaria): sin remisión CEUR en WO, lo remisionado es lo solicitado
+                // en el pedido (libros_pedidos.cantidad).
+                $x['remisionado'] = $x['solicitado'];
+                $x['segun_solicitado'] = true;
+            } else {
+                $x['remisionado'] = (int)$pi['unidades'];
+            }
             $x['vendido'] = max(0, $x['remisionado'] - $x['devuelto']);
             unset($x);
         }

@@ -116,6 +116,11 @@ $items_base = array_values(array_filter($items ?? [], fn($it) => !fvd_item_de_de
 // Formato automático (creado con la devolución, 2026-11-13, la usuaria): mientras no se cierre solo se muestra el cierre de
 // dinero (y el cierre del inventario si aún falta un precio); el formato completo se genera al confirmar el cierre.
 $solo_cierre = $f && $f['automatico'] && $activo && $etapa < FVD_ETAPA_CERRADO;
+// Vista de novedades (2026-11-30, la usuaria): ?vista=novedades muestra solo el cierre de dinero y las novedades (pedido de
+// faltantes y Excel adjuntos), sin los pasos anteriores ni el historial. Un formato CERRADO abre siempre así; ?vista=completo
+// muestra todos los pasos.
+$vista_nov = $f && (($_GET['vista'] ?? '') === 'novedades' || ($etapa >= FVD_ETAPA_CERRADO && ($_GET['vista'] ?? '') !== 'completo'));
+$url_nov = $f ? 'formato_venta_directa.php?id=' . (int)$f['id'] . '&vista=novedades#fv-novedades' : '';
 
 // Pasos de pantalla: [n, título, etapa en la que se diligencia, etapa con la que queda completo].
 $pasos = [
@@ -361,6 +366,14 @@ $cabecera = function ($n, $extra = '') use ($pasos, $estado_paso, $hecho_por) {
     .fv-cl .fv-cl-tsi { color:#9a3412; }
     .fv-cl-alerta { background:#fff7ed !important; border:1px solid #fb923c !important; color:#9a3412 !important; }
     .fv-cl-naranja { background:#fed7aa; color:#9a3412; font-weight:700; padding:0 6px; border-radius:4px; }
+    /* Cierre a precio de venta a padre (2026-11-30): documentos de cada columna */
+    .fv-cp thead tr.fv-cp-docs td { background:#f8fafc; border-bottom:2px solid #c7d2fe; font-size:.74rem; vertical-align:top; padding:8px; }
+    .fv-cp thead tr.fv-cp-docs td:first-child { font-weight:800; text-transform:uppercase; letter-spacing:.05em; color:var(--fv-gris); white-space:nowrap; }
+    .fv-cp .fv-cp-doc { display:block; font-weight:700; color:#3730a3; white-space:nowrap; line-height:1.6; }
+    .fv-cp a.fv-cp-doc:hover { text-decoration:underline; }
+    .fv-cp .fv-cp-doc small { font-weight:500; color:var(--fv-gris); }
+    .fv-cp .fv-cp-nodoc { display:block; color:#94a3b8; font-style:italic; white-space:nowrap; line-height:1.6; }
+    .fv-cp th.fv-cl-gi { border-top-right-radius:10px; }
     .fv-modal { position:fixed; inset:0; background:rgba(15,23,42,.5); z-index:9980; display:none; align-items:center; justify-content:center; padding:16px; }
     .fv-modal > form { background:#fff; border-radius:14px; padding:22px; width:440px; max-width:100%; }
     @media (max-width:992px) { .fv-caja { grid-template-columns:1fr; } .fv-resumen { grid-template-columns:1fr 1fr; } .fv-quien { margin-left:0; width:100%; } }
@@ -386,6 +399,7 @@ $cabecera = function ($n, $extra = '') use ($pasos, $estado_paso, $hecho_por) {
           <a href="formatos_venta_directa.php"><i class="bi bi-list-ul"></i> Formatos</a>
           <?php if (!$solo_cierre): ?><a href="ver_formato_venta_directa.php?id=<?= (int)$f['id'] ?>" target="_blank"><i class="bi bi-printer"></i> Imprimir formato completo</a><?php endif; ?>
           <?php if ($f['legalizacion']): foreach ($f['legalizacion']['ids'] as $id_dev_l): ?><a href="devolucion_colegio.php?id_pedido=<?= (int)$id_dev_l ?>"><i class="bi bi-arrow-return-left"></i> Devolución #<?= (int)$id_dev_l ?></a><?php endforeach; endif; ?>
+          <?php if ($activo && !$f['reservado']): /* pedido de faltantes y Excel adjuntos, también con el formato cerrado (2026-11-30) */ ?><a href="<?= $h($url_nov) ?>"><i class="bi bi-exclamation-diamond"></i> Novedades</a><?php endif; ?>
           <?php if ($f['anulable']): ?><button type="button" id="fv-anular"><i class="bi bi-x-octagon"></i> Anular formato</button><?php endif; ?>
         </div>
         <?php endif; ?>
@@ -393,8 +407,10 @@ $cabecera = function ($n, $extra = '') use ($pasos, $estado_paso, $hecho_por) {
 
       <?php if (!$activo) echo html_motivo_anulacion(obtener_historial_estado($bdd, FVD_MODULO_HISTORIAL, $f['id'], ESTADO_ANULADO), 'Formato anulado'); ?>
 
-      <?php if ($solo_cierre): ?>
-      <div class="fv-aviso ok"><i class="bi bi-info-circle"></i> Formato generado con <?= $f['legalizacion'] ? htmlspecialchars(fvd_texto_devoluciones($f['legalizacion'])) : 'la devolución' ?>: <?= $etapa < FVD_ETAPA_RECIBIDO ? 'falta un precio de venta para calcular el total (abajo). Después se habilita el cierre de dinero.' : 'revisa la tabla por grado (escribe los kits de cada paquete y los libros sueltos), y llena los auxiliares y el cierre de dinero.' ?> Al confirmar el cierre se genera el formato completo para imprimir.</div>
+      <?php if ($vista_nov): ?>
+      <div class="fv-aviso info"><i class="bi bi-exclamation-diamond"></i> Novedades del formato: cierre de dinero, pedido de faltantes y Excel adjuntos. <a href="formato_venta_directa.php?id=<?= (int)$f['id'] ?>&vista=completo"><strong>Ver todos los pasos</strong></a></div>
+      <?php elseif ($solo_cierre): ?>
+      <div class="fv-aviso ok"><i class="bi bi-info-circle"></i> Formato generado con <?= $f['legalizacion'] ? htmlspecialchars(fvd_texto_devoluciones($f['legalizacion'])) : 'la devolución' ?>: <?= $etapa < FVD_ETAPA_RECIBIDO ? 'falta un precio de venta para calcular el total (abajo). Después se habilita el cierre de dinero.' : 'revisa el juego de inventario (lo vendido a precio de venta a padre) y confirma el cierre.' ?> Al confirmar el cierre se genera el formato completo para imprimir.</div>
       <?php else: ?>
       <div class="fv-steps">
         <?php foreach ($pasos as $n => $p): $e = $estado_paso($n); ?>
@@ -644,7 +660,7 @@ $cabecera = function ($n, $extra = '') use ($pasos, $estado_paso, $hecho_por) {
       <?php endif; /* fin pasos 1-3 (no se muestran en el formato automático sin cerrar) */ ?>
 
       <?php /* ───────────── Armar paquetes (2026-11-19): después de la devolución, con lo vendido suelto ───────────── */ ?>
-      <?php if ($armado && ($armado['editable'] || array_filter(array_column($armado['paquetes'], 'armados')))): $ed = $armado['editable']; ?>
+      <?php if (!$vista_nov && $armado && ($armado['editable'] || array_filter(array_column($armado['paquetes'], 'armados')))): $ed = $armado['editable']; ?>
       <div class="fv-sec" id="fv-armar">
         <div class="fv-sec-head"><span class="fv-paso actual"><i class="bi bi-box-seam"></i></span> Armar paquetes
           <?= array_filter(array_column($armado['paquetes'], 'armados')) ? '<span class="fv-pill ok"><i class="bi bi-check-circle-fill"></i> ' . array_sum(array_column($armado['paquetes'], 'armados')) . ' armado(s)</span>' : '<span class="fv-pill warn">Sin armar</span>' ?></div>
@@ -686,7 +702,7 @@ $cabecera = function ($n, $extra = '') use ($pasos, $estado_paso, $hecho_por) {
       <?php endif; ?>
 
 
-      <?php if (!$solo_cierre || $etapa < FVD_ETAPA_RECIBIDO): ?>
+      <?php if (!$vista_nov && (!$solo_cierre || $etapa < FVD_ETAPA_RECIBIDO)): ?>
       <?php /* ───────────── Paso 4: Cierre del inventario ───────────── */ $e4 = $estado_paso(4); ?>
       <div class="fv-sec <?= $e4 ?>">
         <?php $cabecera(4); ?>
@@ -736,7 +752,7 @@ $cabecera = function ($n, $extra = '') use ($pasos, $estado_paso, $hecho_por) {
 
       <?php endif; ?>
 
-      <?php if (!$solo_cierre): ?>
+      <?php if (!$vista_nov && !$solo_cierre): ?>
       <?php /* ───────────── Paso 5: Recepción en bodega ───────────── */ $e5 = $estado_paso(5); ?>
       <div class="fv-sec <?= $e5 ?>">
         <?php $cabecera(5, $f && $activo && $f['legalizacion'] && !$f['automatico'] ? ' <a class="fv-imp" href="ver_formato_venta_directa.php?id=' . (int)$f['id'] . '&acta=recepcion" target="_blank"><i class="bi bi-printer"></i> Imprimir acta de recepción</a>' : ''); ?>
@@ -810,99 +826,81 @@ $cabecera = function ($n, $extra = '') use ($pasos, $estado_paso, $hecho_por) {
             <?php
             // 2026-11-24 (la usuaria): solo las filas con unidades vendidas (sin paquetes no armados ni títulos en 0). Con 2
             // devoluciones cada título muestra su cálculo y se puede agregar un 2º precio para parte de sus vendidas.
-            $precio_ed = !$cerrado && $activo;
+            $precio_ed = false; // 2026-11-30 (la usuaria): el cierre no se edita
             $vendibles = array_values(array_filter($items, fn($it) => (int)$it['vendidas'] !== 0));
             $ocultos = count($items) - count($vendibles);
             $ids_l = $f['legalizacion']['ids'] ?? [];
             ?>
-            <?php if ($cl): /* ── Tabla por grado del cierre de ventas (2026-11-26, includes/formatos_vd_libros.php) ── */
-              $cl_ed = !$cerrado && $activo;
-              $cl_in = function ($r, $k, $campo) use ($cl_ed, $h) {
-                $v = (int)$r[$campo];
-                if (!$cl_ed) return '<span class="fv-cl-v" data-k="' . $k . '" data-v="' . $v . '">' . $v . '</span>';
-                return '<input type="number" class="fv-num fv-cl-in" data-k="' . $k . '" name="cl[' . (int)$r['id'] . '][' . $k . ']" min="0" step="1" value="' . $v . '">';
-              };
-              $cl_pin = function ($r, $k, $campo) use ($cl_ed, $pesos) {
-                $v = (int)round((float)$r[$campo]);
-                if (!$cl_ed) return '<span class="fv-cl-v" data-k="' . $k . '" data-v="' . $v . '">' . $pesos($v) . '</span>';
-                return '<div class="fv-pesos-in fv-cl-pesos"><span>$</span><input type="number" class="fv-cl-in" data-k="' . $k . '" name="cl[' . (int)$r['id'] . '][' . $k . ']" min="0" step="1" value="' . $v . '"></div>';
-              }; ?>
-            <?php $manual = $cl['manual']; $nov = $cl['novedades'];
-              // Suelto: lo escribe la persona (reparto manual). En formatos cerrados con el cálculo anterior, el calculado.
-              $cl_suelto = function ($r) use ($cl_ed) {
-                if (!$cl_ed) return '<span class="fv-cl-v" data-k="suelto" data-v="' . (int)$r['suelto_ef'] . '">' . (int)$r['suelto_ef'] . '</span>';
-                return '<input type="number" class="fv-num fv-cl-in" data-k="suelto" name="cl[' . (int)$r['id'] . '][suelto]" min="0" step="1" value="' . (int)$r['suelto'] . '">';
-              };
-              // Kits del paquete: los escribe la persona.
-              $clk_kits = function ($p) use ($cl_ed) {
-                if (!$cl_ed) return '<span class="fv-clk-v" data-k="kits" data-v="' . (int)$p['kits'] . '"><b>' . (int)$p['kits'] . '</b></span>';
-                return '<input type="number" class="fv-num fv-clk-in" data-k="kits" name="clk[' . (int)$p['id'] . '][kits]" min="0" step="1" value="' . (int)$p['kits'] . '">';
-              };
-              $clk_precio = function ($p) use ($cl_ed, $pesos) {
-                $v = (int)round((float)$p['precio']);
-                $adop = (int)round((float)$p['precio_adopcion']) !== $v ? '<div class="fv-cl-hint">Adopción: ' . $pesos($p['precio_adopcion']) . '</div>' : '';
-                if (!$cl_ed) return '<span class="fv-clk-v" data-k="precio" data-v="' . $v . '">' . $pesos($v) . '</span>' . $adop;
-                return '<div class="fv-pesos-in fv-cl-pesos"><span>$</span><input type="number" class="fv-clk-in" data-k="precio" name="clk[' . (int)$p['id'] . '][precio]" min="0" step="1" value="' . $v . '"></div>' . $adop;
-              }; ?>
-            <div class="fv-v-ayuda"><i class="bi bi-info-circle"></i><div>Un renglón por libro, agrupado por grado, con lo <strong>Solicitado</strong>, <strong>Remisionado</strong>, <strong>Devuelto</strong> y <strong>Vendido</strong> (Remisionado − Devuelto). Tú decides cómo se vendió: escribe los <strong>kits</strong> de cada paquete (Kits × Precio del paquete; cada kit lleva 1 unidad de cada libro del paquete) y el <strong>Suelto</strong> de cada libro (Suelto × Precio suelto). Al escribir los kits, el Suelto de sus libros se llena solo con Vendido − kits − Sin inventario; lo puedes cambiar. Se cobra lo que escribas, sin tope: puede ser más de lo vendido (algo que se envió o vendió sin remisionarse) o menos. <strong>Sin inventario</strong> = libros vendidos que no había en bodega: se descuentan del Suelto y se cobran aparte (Sin inventario × Precio, columna <strong>Total sin inventario</strong>) y suman al gran total. <span class="fv-cl-naranja">En naranja</span> = kits vendidos con un libro del que se vendió menos (sin inventario). Los precios vienen de la adopción y se pueden cambiar aquí sin modificar la adopción. Un libro pedido en varios cursos va en una fila por curso, con lo devuelto en ese curso. <span class="fv-cl-amarillo">En amarillo</span> = remisionado por debajo de lo solicitado (World Office).</div></div>
-            <?php if ($cl_ed): ?>
-            <div style="margin:0 0 10px;"><button type="button" class="fv-btn fv-btn-light" style="padding:7px 14px;font-size:.8rem;" id="fv-cl-proponer" title="Llena los kits de cada paquete con lo que alcanza el libro con menos vendidos y el resto como suelto. Después puedes cambiarlo."><i class="bi bi-magic"></i> Proponer reparto (kits completos y el resto suelto)</button></div>
-            <?php elseif (!$manual): ?>
-            <div class="fv-aviso" style="margin-bottom:10px;"><i class="bi bi-info-circle"></i> Venta cerrada con el cálculo anterior (kits armados solos): se muestra como se cerró.</div>
+            <?php if ($cl): /* ── Cierre a precio de venta a padre (2026-11-30, la usuaria): solo el bloque "Juego de inventario",
+                 sin editar; cada libro vendido se cobra suelto a su precio de venta a padre y el paquete muestra su precio como
+                 referencia. Cada columna lleva sus documentos: pedidos, remisiones de WO y devoluciones. ── */
+              $cp = fvdl_todo_suelto($bdd, $f, $cl_filas);
+              $dc = fvd_documentos_columnas($bdd, $f);
+              $varios_ped = count($dc['pedidos']) > 1;
+              $cp_tot = ['sol' => 0, 'rem' => 0, 'dev' => 0, 'vend' => 0];
+              foreach ($cp['filas'] as $r) { $cp_tot['sol'] += (int)$r['solicitado']; $cp_tot['rem'] += (int)$r['remisionado']; $cp_tot['dev'] += (int)$r['devuelto']; $cp_tot['vend'] += (int)$r['vendido']; } ?>
+            <div class="fv-v-ayuda"><i class="bi bi-info-circle"></i><div>Juego de inventario del formato: <strong>Vendido</strong> = Remisionado − Devuelto. Cada libro vendido se cobra a su <strong>precio de venta a padre</strong> de la adopción del colegio; el paquete muestra su precio de la adopción como referencia. Esta tabla no se edita: los precios se cambian en Adopciones. <span class="fv-cl-amarillo">En amarillo</span> = remisionado por debajo de lo solicitado.</div></div>
+            <?php if ($cerrado && round((float)$f['total_venta']) != round((float)$cp['gran_total'])): ?>
+            <div class="fv-aviso" style="margin-bottom:10px;"><i class="bi bi-info-circle"></i> Este formato se cerró con otro cálculo por un total de <strong><?= $pesos($f['total_venta']) ?></strong>. La tabla muestra lo vendido a precio de venta a padre de hoy.</div>
             <?php endif; ?>
             <div class="table-responsive">
-              <table class="fv-tabla fv-cl" id="fv-cl">
+              <table class="fv-tabla fv-cl fv-cp" id="fv-cp">
                 <thead>
-                  <tr class="fv-cl-grupos"><th colspan="5" class="fv-cl-gi fv-cl-fi"><i class="bi bi-boxes"></i> Juego de inventario</th><th colspan="6" class="fv-cl-gd fv-cl-sep"><i class="bi bi-receipt"></i> Detalle de material vendido</th></tr>
-                  <tr class="fv-cl-cols"><th>Libro</th><th class="c">Solicitado</th><th class="c">Remisionado</th><th class="c">Devuelto</th><th class="c fv-cl-fi">Vendido</th><th class="c fv-cl-sep fv-cl-dv">En kits</th><th class="c fv-cl-dv">Suelto</th><th class="c fv-cl-dv">Sin inventario</th><th class="r fv-cl-dv">Precio</th><th class="r fv-cl-dv">Total</th><th class="r fv-cl-dv">Total sin inventario</th></tr>
+                  <tr class="fv-cl-grupos"><th colspan="7" class="fv-cl-gi"><i class="bi bi-boxes"></i> Juego de inventario</th></tr>
+                  <tr class="fv-cl-cols"><th>Libro</th><th class="c">Solicitado</th><th class="c">Remisionado</th><th class="c">Devuelto</th><th class="c">Vendido</th><th class="r">Precio venta padre</th><th class="r">Total</th></tr>
+                  <tr class="fv-cp-docs">
+                    <td><i class="bi bi-paperclip"></i> Documentos</td>
+                    <td class="c"><?php foreach ($dc['pedidos'] as $idp): ?><a class="fv-cp-doc" href="pedido_colegio.php?id_pedido=<?= (int)$idp ?>" target="_blank">Pedido #<?= (int)$idp ?></a><?php endforeach; ?></td>
+                    <td class="c"><?php if ($dc['error_wo']): ?><span class="fv-cp-nodoc" title="<?= $h($dc['error_wo']) ?>">No se pudo consultar World Office</span>
+                      <?php else: foreach ($dc['remisiones'] as $rm): ?>
+                        <?php if ($rm['documentos']): foreach ($rm['documentos'] as $doc): ?><span class="fv-cp-doc"><?= $h($doc) ?><?= $varios_ped ? ' <small>(#' . (int)$rm['pedido'] . ')</small>' : '' ?></span><?php endforeach; ?>
+                        <?php else: ?><span class="fv-cp-nodoc" title="World Office no tiene una remisión asociada a la OP de este pedido: se toma lo solicitado."><?= $varios_ped ? '#' . (int)$rm['pedido'] . ': ' : '' ?>Sin remisión en WO</span><?php endif; ?>
+                      <?php endforeach; endif; ?></td>
+                    <td class="c"><?php if ($dc['devoluciones']): foreach ($dc['devoluciones'] as $idd): ?><a class="fv-cp-doc" href="devolucion_colegio.php?id_pedido=<?= (int)$idd ?>" target="_blank">Devolución #<?= (int)$idd ?></a><?php endforeach; else: ?><span class="fv-cp-nodoc">Sin devolución</span><?php endif; ?></td>
+                    <td class="c"><a class="fv-cp-doc" href="ver_formato_venta_directa.php?id=<?= (int)$f['id'] ?>" target="_blank"><?= $h(fvd_numero($f['consecutivo'])) ?></a></td>
+                    <td></td><td></td>
+                  </tr>
                 </thead>
-                <?php foreach ($cl['grados'] as $g): ?>
-                <tbody class="fv-cl-g" data-grado="<?= $h($g['clave']) ?>">
-                  <?php $n_falta = count(array_filter($g['filas'], fn($r) => !empty($r['faltante']))); ?>
+                <?php foreach ($cp['grados'] as $g): $n_falta = count(array_filter($g['filas'], fn($r) => !empty($r['faltante']))); ?>
+                <tbody>
                   <tr class="fv-cl-head<?= $n_falta ? ' faltante' : '' ?>">
-                    <td colspan="5" class="fv-cl-fi"><i class="bi bi-mortarboard"></i> <?= $h(mb_strtoupper($g['grado'])) ?>
-                      <span class="fv-cl-falta"><i class="bi bi-exclamation-triangle-fill"></i> Remisionado menor que lo solicitado (<span class="fv-cl-nfalta"><?= $n_falta ?> título<?= $n_falta === 1 ? '' : 's' ?></span>)</span></td>
-                    <td colspan="6" class="fv-cl-sep fv-cl-head-d"><i class="bi bi-mortarboard"></i> <?= $h(mb_strtoupper($g['grado'])) ?></td>
+                    <td colspan="7"><i class="bi bi-mortarboard"></i> <?= $h(mb_strtoupper($g['grado'])) ?>
+                      <span class="fv-cl-falta"><i class="bi bi-exclamation-triangle-fill"></i> Remisionado menor que lo solicitado (<?= $n_falta ?> título<?= $n_falta === 1 ? '' : 's' ?>)</span></td>
                   </tr>
                   <?php foreach ($g['paquetes'] as $p): ?>
-                  <tr class="fv-cl-paq<?= !empty($p['sin_stock']) ? ' sinstock' : '' ?>" data-paq="<?= (int)$p['id'] ?>">
-                    <td colspan="5" class="fv-cl-fi"><div class="fv-paq"><i class="bi bi-box-seam"></i> <strong><?= $h($p['paquete']) ?></strong></div>
-                      <div class="fv-cl-hint">Cada kit lleva 1 de: <?= implode(', ', array_map(fn($l) => $l['fila'] !== null ? $h($l['nombre']) : '<span class="fv-cl-nolibro" title="No está en la tabla: no se remisionó">' . $h($l['nombre']) . '</span>', $p['libros'])) ?></div></td>
-                    <td class="c fv-cl-sep"><?= $clk_kits($p) ?></td>
-                    <td class="c fv-cl-x" colspan="2" style="white-space:normal;">kit(s) de <span class="fv-cl-ref"><?= $h($p['paquete']) ?></span> × precio del paquete</td>
-                    <td class="r"><?= $clk_precio($p) ?></td>
-                    <td class="r"><strong class="fv-clk-total"><?= $pesos($p['total']) ?></strong></td>
-                    <td></td>
+                  <tr class="fv-cl-paq">
+                    <td colspan="5"><div class="fv-paq"><i class="bi bi-box-seam"></i> <strong><?= $h($p['paquete']) ?></strong></div>
+                      <div class="fv-cl-hint">Lleva: <?= $h(implode(', ', array_column($p['libros'], 'nombre'))) ?></div></td>
+                    <td class="r"><?= (float)$p['precio_adopcion'] > 0 ? $pesos($p['precio_adopcion']) : '<span class="fv-sinprecio">Sin precio</span>' ?><div class="fv-cl-hint">Precio del paquete</div></td>
+                    <td class="r fv-det">Referencia</td>
                   </tr>
                   <?php endforeach; ?>
                   <?php foreach ($g['filas'] as $r): ?>
-                  <tr class="fv-cl-fila<?= !empty($r['kits_sin_stock']) ? ' sinstock' : '' ?>" data-id="<?= (int)$r['id'] ?>" data-paq="<?= $h($r['paquetes']) ?>">
-                    <td><div class="fv-paq"><?= $h($r['libro']) ?><?= $r['curso'] ? '<span class="fv-tag" title="Este libro se pidió en varios cursos: esta fila es lo de ' . $h($r['grado']) . ', con lo devuelto en ese curso.">Solo ' . $h($r['grado']) . '</span>' : '' ?><?= $r['plan_lector'] ? '<span class="fv-tag">Plan lector</span>' : '' ?><?= trim((string)$r['paquetes']) === '' ? '<span class="fv-tag" title="No hace parte de ningún paquete de la adopción: solo se vende suelto.">Solo suelto</span>' : '' ?></div></td>
-                    <td class="c"><?= $cl_in($r, 'sol', 'solicitado') ?></td>
-                    <td class="c fv-cl-rem<?= $r['faltante'] ? ' falta' : '' ?>"><?= $cl_in($r, 'rem', 'remisionado') ?></td>
-                    <td class="c"><?= $cl_in($r, 'dev', 'devuelto') ?></td>
-                    <td class="c fv-cl-fi"><strong class="fv-cl-vend"><?= (int)$r['vendido'] ?></strong></td>
-                    <td class="c fv-cl-enkit fv-cl-sep"><span class="fv-cl-sinstock" title="Los kits de este libro pasan de lo vendido: se están vendiendo kits sin inventario de él."><i class="bi bi-exclamation-triangle-fill"></i> Sin inventario</span></td>
-                    <td class="c"><?= $cl_suelto($r) ?></td>
-                    <td class="c"><?= $cl_in($r, 'sinv', 'sin_inventario') ?></td>
-                    <td class="r"><?= $cl_pin($r, 'ps', 'precio_suelto') ?></td>
-                    <td class="r fv-cl-ts"><?= $pesos($r['total_suelto']) ?></td>
-                    <td class="r fv-cl-tsi"><?= $pesos($r['total_sinv'] ?? 0) ?></td>
+                  <tr class="fv-cl-fila">
+                    <td><div class="fv-paq"><?= $h($r['libro']) ?><?= $r['curso'] ? '<span class="fv-tag">Solo ' . $h($r['grado']) . '</span>' : '' ?><?= $r['plan_lector'] ? '<span class="fv-tag">Plan lector</span>' : '' ?></div></td>
+                    <td class="c"><?= (int)$r['solicitado'] ?></td>
+                    <td class="c fv-cl-rem<?= $r['faltante'] ? ' falta' : '' ?>"><?= (int)$r['remisionado'] ?></td>
+                    <td class="c"><?= (int)$r['devuelto'] ?></td>
+                    <td class="c"><strong><?= (int)$r['vendido'] ?></strong></td>
+                    <td class="r"><?= (float)$r['precio_suelto'] > 0 ? $pesos($r['precio_suelto']) : '<span class="fv-sinprecio"><i class="bi bi-exclamation-triangle"></i> Sin precio</span>' ?></td>
+                    <td class="r"><?= $pesos($r['total_suelto']) ?></td>
                   </tr>
                   <?php endforeach; ?>
                 </tbody>
                 <?php endforeach; ?>
                 <tfoot>
-                  <tr><td colspan="5" class="fv-cl-vacio"></td><td colspan="5" class="fv-cl-sep">Total kits <span class="fv-det" style="display:inline;">· <span id="fv-cl-nkits"><?= (int)$cl['kits'] ?></span> kit(s) × precio del paquete</span></td><td class="r" id="fv-cl-tk"><?= $pesos($cl['total_kit']) ?></td></tr>
-                  <tr><td colspan="5" class="fv-cl-vacio"></td><td colspan="5" class="fv-cl-sep">Total sueltos <span class="fv-det" style="display:inline;">· libros sueltos × precio suelto</span></td><td class="r" id="fv-cl-ts"><?= $pesos($cl['total_suelto']) ?></td></tr>
-                  <tr><td colspan="5" class="fv-cl-vacio"></td><td colspan="5" class="fv-cl-sep">Total sin inventario <span class="fv-det" style="display:inline;">· sin inventario × precio</span></td><td class="r" id="fv-cl-tsit"><?= $pesos($cl['total_sinv'] ?? 0) ?></td></tr>
-                  <tr class="fv-cl-gran"><td colspan="5" class="fv-cl-vacio"></td><td colspan="5" class="fv-cl-sep">GRAN TOTAL <span class="fv-det" style="display:inline;">· total kits + total sueltos + total sin inventario</span></td><td class="r" id="fv-cl-gran"><?= $pesos($cl['gran_total']) ?></td></tr>
+                  <tr class="fv-cl-gran"><td>TOTAL</td><td class="c"><?= $cp_tot['sol'] ?></td><td class="c"><?= $cp_tot['rem'] ?></td><td class="c"><?= $cp_tot['dev'] ?></td><td class="c"><?= $cp_tot['vend'] ?></td><td></td><td class="r"><?= $pesos($cp['gran_total']) ?></td></tr>
                 </tfoot>
               </table>
             </div>
-            <div class="fv-aviso fv-cl-alerta<?= !empty($cl['avisos']) ? '' : ' d-none' ?>" id="fv-cl-avisos" style="margin-top:12px;"><i class="bi bi-exclamation-triangle-fill"></i> <strong>Atención:</strong><ul style="margin:6px 0 0 18px;padding:0;"><?php foreach ($cl['avisos'] ?? [] as $a_cl): ?><li><?= $h($a_cl) ?></li><?php endforeach; ?></ul></div>
-            <div class="fv-aviso err<?= $cl['errores'] ? '' : ' d-none' ?>" id="fv-cl-errores" style="margin-top:12px;"><i class="bi bi-exclamation-triangle"></i> <strong>Revisa la tabla antes de cerrar:</strong><ul style="margin:6px 0 0 18px;padding:0;"><?php foreach ($cl['errores'] as $e_cl): ?><li><?= $h($e_cl) ?></li><?php endforeach; ?></ul></div>
-            <script>var FV_CL = <?= json_encode(['editable' => $cl_ed && $manual, 'total' => $cl['gran_total'], 'paquetes' => array_map(fn($p) => ['id' => $p['id'], 'nombre' => $p['paquete'], 'filas' => array_column($p['libros'], 'fila'), 'libros' => array_column($p['libros'], 'nombre')], $cl['paquetes'])], JSON_UNESCAPED_UNICODE) ?>;</script>
+            <?php if ($cp['sin_precio']): ?>
+            <div class="fv-aviso err" style="margin-top:12px;"><i class="bi bi-exclamation-triangle"></i> Falta el precio de venta a padre de: <?= $h(implode(', ', $cp['sin_precio'])) ?>. Configúralo en Adopciones del colegio para poder cerrar.</div>
+            <?php endif; ?>
+            <?php if (!$cerrado && $activo): ?>
+            <div class="fv-acc">
+              <button type="submit" name="accion" value="cierre_padre" class="fv-btn fv-btn-ok" <?= $cp['sin_precio'] ? 'disabled' : '' ?> data-confirmar="Se cierra el formato con un total de <?= $h($pesos($cp['gran_total'])) ?> (lo vendido a precio de venta a padre). Después no se puede modificar."><i class="bi bi-lock"></i> Confirmar cierre</button>
+            </div>
+            <?php endif; ?>
             <?php else: ?>
             <?php if ($dos_dev): ?>
             <div class="fv-v-ayuda"><i class="bi bi-info-circle"></i><div>Este formato tiene <strong>2 devoluciones</strong> (#<?= (int)$ids_l[0] ?> y #<?= (int)end($ids_l) ?>). Las vendidas de cada título son lo entregado menos lo que volvió en las dos.
@@ -954,71 +952,111 @@ $cabecera = function ($n, $extra = '') use ($pasos, $estado_paso, $hecho_por) {
             <?php endif; ?>
             <?php if ($ocultos): ?><div class="fv-det" style="max-width:none;margin-top:6px;"><i class="bi bi-eye-slash"></i> No se muestran <?= $ocultos ?> fila(s) sin unidades vendidas (paquetes no armados y títulos que volvieron completos).</div><?php endif; ?>
             <?php endif; /* fin tabla por grado / tabla de ventas anterior */ ?>
-            <fieldset <?= $cerrado ? 'disabled' : '' ?>>
-            <?php if ($f['automatico'] || trim((string)$f['responsable']) === ''): /* 2026-11-23: obligatorio para cerrar (fvd_guardar_dinero); se propone el del pedido. */ ?>
-            <div class="fv-sub">Responsable de la venta</div>
-            <div class="fv-grid">
-              <div class="fv-campo"><label>Responsable de la venta <span class="fv-req">*</span></label><input type="text" name="responsable" maxlength="150" value="<?= $val('responsable') ?>" required placeholder="Quien hizo la venta en el colegio"<?= $fijo('responsable') ?>>
-                <?php if (trim((string)$f['responsable']) === ''): ?><div class="fv-det">No quedó registrado al aprobar el pedido: escríbelo para poder cerrar.</div><?php endif; ?></div>
-              <div class="fv-campo"><label>Teléfono del responsable</label><input type="text" name="tel_responsable" maxlength="40" value="<?= $val('tel_responsable') ?>"></div>
-            </div>
-            <?php endif; ?>
-            <?php if ($f['automatico']): /* Sin paso de entrega: los auxiliares de la venta se llenan aquí (fvd_guardar_dinero). */ ?>
-            <div class="fv-sub">Auxiliares de la venta</div>
-            <div id="fv-auxiliares">
-              <?php foreach ($f['auxiliares_lista'] ?: [['nombre' => '', 'valor' => '']] as $a): ?>
-              <div class="fv-aux-fila">
-                <div class="fv-campo"><label>Nombre del auxiliar</label><input type="text" name="aux_nombre[]" maxlength="150" value="<?= $h($a['nombre']) ?>"></div>
-                <div class="fv-m"><label>Valor por persona</label><div class="fv-pesos-in"><span>$</span><input type="number" class="fv-aux-valor" name="aux_valor[]" min="0" step="1" placeholder="0" value="<?= (float)$a['valor'] ? (int)$a['valor'] : '' ?>"></div></div>
-                <button type="button" class="fv-link fv-aux-quitar" title="Quitar"><i class="bi bi-trash"></i></button>
-              </div>
-              <?php endforeach; ?>
-            </div>
-            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-top:8px;">
-              <?php if (!$cerrado): ?><button type="button" class="fv-btn fv-btn-light" id="fv-aux-agregar" style="padding:6px 14px;font-size:.8rem;"><i class="bi bi-person-plus"></i> Agregar otro auxiliar</button><?php else: ?><span></span><?php endif; ?>
-              <div class="fv-det" style="max-width:none;">Total auxiliares: <strong id="fv-aux-total">$ 0</strong> · si se pagaron de la caja, inclúyelos en gastos.</div>
-            </div>
-            <div class="fv-sub">Cajas</div>
-            <div class="fv-campo" style="max-width:220px;"><label for="f_total_cajas">Total de cajas <span class="fv-req">*</span></label><input type="number" id="f_total_cajas" name="total_cajas" min="0" step="1" placeholder="0" value="<?= $f['total_cajas'] !== null ? (int)$f['total_cajas'] : '' ?>"></div>
-            <?php endif; ?>
-            <div class="fv-sub">Dinero</div>
-            <div class="fv-caja">
-              <div class="fv-card">
-                <div class="fv-card-tit"><i class="bi bi-wallet2"></i> Base de caja</div>
-                <div class="fv-m"><label for="f_base_entregada">Base entregada</label><div class="fv-pesos-in"><span>$</span><input type="number" class="fv-pesos" id="f_base_entregada" name="base_entregada" min="0" step="1" placeholder="0" value="<?= $pesos_in('base_entregada') ?>"></div></div>
-                <div class="fv-m"><label for="f_gastos">Gastos</label><div class="fv-pesos-in"><b class="fv-signo">−</b><span>$</span><input type="number" class="fv-pesos" id="f_gastos" name="gastos" min="0" step="1" placeholder="0" value="<?= $pesos_in('gastos') ?>"></div></div>
-                <div class="fv-res"><span>Base devuelta</span><strong id="fv-base-dev">$ 0</strong></div>
-                <?php if ($f['auxiliares_total'] && !$f['automatico']): ?><div class="fv-det" style="max-width:none;">Auxiliares de la venta (paso 2): <strong><?= $pesos($f['auxiliares_total']) ?></strong> — <?= $h(fvd_auxiliares_texto($f)) ?>. Si se pagaron de la caja, inclúyelos en gastos.</div><?php endif; ?>
-              </div>
-              <div class="fv-card">
-                <div class="fv-card-tit"><i class="bi bi-cash-coin"></i> Recaudo de la venta</div>
-                <div class="fv-m"><label for="f_efectivo">Efectivo</label><div class="fv-pesos-in"><span>$</span><input type="number" class="fv-pesos" id="f_efectivo" name="efectivo" min="0" step="1" placeholder="0" value="<?= $pesos_in('efectivo') ?>"></div></div>
-                <div class="fv-m"><label for="f_datafono">Datáfono</label><div class="fv-pesos-in"><b class="fv-signo">+</b><span>$</span><input type="number" class="fv-pesos" id="f_datafono" name="datafono" min="0" step="1" placeholder="0" value="<?= $pesos_in('datafono') ?>"></div></div>
-                <div class="fv-m"><label for="f_breb">Bre-B</label><div class="fv-pesos-in"><b class="fv-signo">+</b><span>$</span><input type="number" class="fv-pesos" id="f_breb" name="breb" min="0" step="1" placeholder="0" value="<?= $pesos_in('breb') ?>"></div></div>
-                <div class="fv-res"><span>Suma total</span><strong id="fv-suma">$ 0</strong></div>
-              </div>
-            </div>
-            <div class="fv-resumen">
-              <div><span>Total venta</span><strong id="fv-total-venta"><?= $pesos($cl ? $cl['gran_total'] : $f['total_venta']) ?></strong><small><?= $cl ? 'Gran total de la tabla por grado' : array_sum(array_column($items, 'vendidas')) . ' unidades vendidas' ?></small></div>
-              <div><span>Suma total recaudada</span><strong id="fv-suma2">$ 0</strong><small>Efectivo + datáfono + Bre-B</small></div>
-              <div class="fv-resumen-dif" id="fv-dif-box"><span>Diferencia</span><strong id="fv-dif">$ 0</strong><small id="fv-dif-txt">Recaudo − total venta</small></div>
-              <div><span>Valor inventario devuelto</span><strong id="fv-valor-inv"><?= $pesos($f['valor_inventario']) ?></strong><small>Recibido final × precio</small></div>
-            </div>
-            <div class="fv-campo" style="margin-top:14px;"><label>Observaciones del cierre <span class="fv-req d-none" id="fv-cierre-req">* (justifica la diferencia)</span></label><textarea name="obs_cierre" rows="2" maxlength="2000"><?= $val('obs_cierre') ?></textarea></div>
-            </fieldset>
-            <?php if (!$cerrado && $activo): ?>
-            <div class="fv-acc">
-              <button type="submit" name="accion" value="dinero_borrador" class="fv-btn fv-btn-light" formnovalidate><i class="bi bi-save"></i> Guardar</button>
-              <button type="submit" name="accion" value="dinero_cerrar" class="fv-btn fv-btn-ok" data-confirmar="Se confirma el cierre de dinero y la operación queda cerrada. Después no se puede modificar."><i class="bi bi-lock"></i> Confirmar cierre</button>
-            </div>
-            <?php endif; ?>
           </form>
         </div>
         <?php endif; ?>
       </div>
       <?php endif; ?>
 
-      <?php if ($hist && !$solo_cierre): ?>
+      <?php /* ───────────── Novedades (2026-11-30, la usuaria): pedido de faltantes y Excel adjuntos ───────────── */
+      if ($f && !$f['reservado']):
+        $nv_falt = $cl_filas ? fvdn_faltantes($bdd, $f) : [];
+        $nv_ped = fvdn_pedidos($bdd, $f['id']);
+        $nv_adj = fvdn_adjuntos($bdd, $f['id']);
+        $nv_pend = array_sum(array_column($nv_falt, 'pendiente')); ?>
+      <div class="fv-sec" id="fv-novedades">
+        <div class="fv-sec-head"><span class="fv-paso actual"><i class="bi bi-exclamation-diamond"></i></span> Novedades
+          <?= $nv_falt ? '<span class="fv-pill warn">' . count($nv_falt) . ' libro(s) faltaron</span>' : '' ?>
+          <?= $nv_ped ? '<span class="fv-pill ok">' . count($nv_ped) . ' pedido(s) de faltantes</span>' : '' ?>
+          <?= $nv_adj ? '<span class="fv-pill cur">' . count($nv_adj) . ' adjunto(s)</span>' : '' ?></div>
+        <div class="fv-sec-body">
+          <div class="fv-sub">Libros que faltaron en la venta</div>
+          <?php if (!$cl_filas): ?>
+            <div class="fv-det" style="max-width:none;">Los faltantes se ven cuando el formato tiene la tabla del cierre (después de la devolución).</div>
+          <?php elseif (!$nv_falt): ?>
+            <div class="fv-aviso ok"><i class="bi bi-check-circle"></i> No faltaron libros: todo lo solicitado se remisionó.</div>
+          <?php else: ?>
+            <div class="fv-aviso"><i class="bi bi-exclamation-triangle"></i> Estos libros se remisionaron por debajo de lo solicitado. "A pedir" trae lo que falta (descontando lo ya pedido) y lo puedes cambiar, también por más. Puedes crear un <strong>pedido nuevo</strong> con lo que faltó: queda anclado a este formato, copia los datos del pedido original y sigue el flujo normal de aprobación. No cambia las cantidades ni el total del formato.</div>
+            <form method="POST" action="php/formato_vd_guardar.php" id="fv-form-faltantes" autocomplete="off">
+              <input type="hidden" name="accion" value="pedido_faltantes"><input type="hidden" name="vista" value="<?= $vista_nov ? 'novedades' : '' ?>">
+              <input type="hidden" name="id" value="<?= (int)$f['id'] ?>">
+              <div class="table-responsive">
+                <table class="fv-tabla">
+                  <thead><tr><th>Libro</th><th>Grado</th><th class="c">Solicitado</th><th class="c">Remisionado</th><th class="c">Faltó</th><th class="c">Ya pedido</th><th class="c">A pedir</th></tr></thead>
+                  <tbody>
+                    <?php foreach ($nv_falt as $x): ?>
+                    <tr>
+                      <td><div class="fv-paq"><?= $h($x['libro']) ?></div></td>
+                      <td><?= $h($x['grado'] !== '' ? $x['grado'] : '—') ?></td>
+                      <td class="c"><?= $x['solicitado'] ?></td><td class="c"><?= $x['remisionado'] ?></td><td class="c"><strong><?= $x['faltante'] ?></strong></td>
+                      <td class="c"><?= $x['pedido'] ?: '—' ?></td>
+                      <td class="c"><?php if ($activo): /* sin tope (2026-11-30, la usuaria): se propone lo que falta y se puede pedir más */ ?><input type="number" class="fv-num" name="faltante[<?= $x['id'] ?>]" min="0" step="1" value="<?= $x['pendiente'] ?>" data-falta="<?= $x['pendiente'] ?>">
+                        <div class="fv-prop d-none">Falta<?= $x['pedido'] ? 'n por pedir' : 'ron' ?>: <?= $x['pendiente'] ?></div><?php endif; ?></td>
+                    </tr>
+                    <?php endforeach; ?>
+                  </tbody>
+                  <tfoot><tr><td colspan="2">Total</td><td class="c"><?= array_sum(array_column($nv_falt, 'solicitado')) ?></td><td class="c"><?= array_sum(array_column($nv_falt, 'remisionado')) ?></td>
+                    <td class="c"><?= array_sum(array_column($nv_falt, 'faltante')) ?></td><td class="c"><?= array_sum(array_column($nv_falt, 'pedido')) ?></td><td class="c"><strong id="fv-falt-total"><?= $nv_pend ?></strong></td></tr></tfoot>
+                </table>
+              </div>
+              <?php if ($activo): ?>
+              <div class="fv-campo" style="margin-top:12px;"><label>Observaciones del pedido (opcional)</label><textarea name="observaciones" rows="2" maxlength="1000" placeholder="Se agregan a: Faltantes de la venta <?= $h(fvd_numero($f['consecutivo'])) ?>…"></textarea></div>
+              <div class="fv-acc"><button type="submit" class="fv-btn" data-confirmar="Se crea un pedido nuevo (Pendiente) con las unidades escritas en A pedir, anclado a <?= $h(fvd_numero($f['consecutivo'])) ?>."><i class="bi bi-cart-plus"></i> Crear pedido de faltantes</button></div>
+              <?php endif; ?>
+            </form>
+          <?php endif; ?>
+          <?php if ($nv_ped): ?>
+          <div class="fv-sub">Pedidos de faltantes anclados</div>
+          <div class="table-responsive">
+            <table class="fv-tabla">
+              <thead><tr><th>Pedido</th><th>Creado</th><th>Por</th><th class="c">Unidades</th><th>Estado</th></tr></thead>
+              <tbody>
+                <?php foreach ($nv_ped as $p): ?>
+                <tr><td><a href="pedido_colegio.php?id_pedido=<?= (int)$p['id'] ?>" target="_blank"><strong>Pedido #<?= (int)$p['id'] ?></strong></a></td><td><?= $h($fecha_hora($p['fecha'])) ?></td><td><?= $h($p['usuario'] ?: '—') ?></td>
+                  <td class="c"><?= (int)$p['unidades'] ?></td><td><span class="fv-pill <?= $p['estado'] === FVDN_PEDIDO_ANULADO ? 'off' : ($p['estado'] === 4 ? 'ok' : 'cur') ?>"><?= $h($p['estado_texto'] ?: '—') ?></span></td></tr>
+                <?php endforeach; ?>
+              </tbody>
+            </table>
+          </div>
+          <?php endif; ?>
+
+          <div class="fv-sub">Archivos adjuntos (Excel modificado)</div>
+          <?php if ($nv_adj): ?>
+          <div class="table-responsive">
+            <table class="fv-tabla">
+              <thead><tr><th>Archivo</th><th>Descripción</th><th>Subido</th><th>Por</th><th class="r">Tamaño</th><th></th></tr></thead>
+              <tbody>
+                <?php foreach ($nv_adj as $a): ?>
+                <tr><td><a href="php/formato_vd_adjunto.php?id=<?= (int)$f['id'] ?>&adj=<?= (int)$a['id'] ?>"><i class="bi bi-file-earmark-excel" style="color:#16a34a;"></i> <strong><?= $h($a['nombre']) ?></strong></a></td>
+                  <td><?= $h($a['descripcion'] ?: '—') ?></td><td><?= $h($fecha_hora($a['created_at'])) ?></td><td><?= $h($a['usuario'] ?: '—') ?></td>
+                  <td class="r"><?= $h(number_format($a['tamano'] / 1024, 0, ',', '.')) ?> KB</td>
+                  <td class="r"><?php if ($activo): ?><form method="POST" action="php/formato_vd_guardar.php" style="margin:0;">
+                    <input type="hidden" name="accion" value="adjunto_quitar"><input type="hidden" name="vista" value="<?= $vista_nov ? 'novedades' : '' ?>"><input type="hidden" name="id" value="<?= (int)$f['id'] ?>"><input type="hidden" name="id_adjunto" value="<?= (int)$a['id'] ?>">
+                    <button type="submit" class="fv-link" style="color:#dc2626;" data-confirmar="Se quita &quot;<?= $h($a['nombre']) ?>&quot; del formato."><i class="bi bi-trash"></i> Quitar</button></form><?php endif; ?></td></tr>
+                <?php endforeach; ?>
+              </tbody>
+            </table>
+          </div>
+          <?php else: ?>
+            <div class="fv-det" style="max-width:none;margin-bottom:8px;">Todavía no hay archivos adjuntos.</div>
+          <?php endif; ?>
+          <?php if ($activo): ?>
+          <form method="POST" action="php/formato_vd_guardar.php" enctype="multipart/form-data" id="fv-form-adjunto" autocomplete="off" style="margin-top:12px;">
+            <input type="hidden" name="accion" value="adjunto_subir"><input type="hidden" name="vista" value="<?= $vista_nov ? 'novedades' : '' ?>">
+            <input type="hidden" name="id" value="<?= (int)$f['id'] ?>">
+            <div class="fv-grid">
+              <div class="fv-campo"><label>Archivo Excel <span class="fv-req">*</span></label><input type="file" name="adjunto" accept=".xlsx,.xlsm,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" required style="padding:6px;"></div>
+              <div class="fv-campo"><label>Descripción (opcional)</label><input type="text" name="descripcion_adjunto" maxlength="255" placeholder="Ej.: Excel del formato con los ajustes de la venta"></div>
+            </div>
+            <div class="fv-det" style="max-width:none;margin-top:6px;">.xlsx, .xlsm, .xls o .csv, hasta 15 MB. Puedes descargar el Excel del formato, modificarlo y adjuntarlo aquí.</div>
+            <div class="fv-acc"><button type="submit" class="fv-btn fv-btn-light"><i class="bi bi-paperclip"></i> Adjuntar archivo</button></div>
+          </form>
+          <?php endif; ?>
+        </div>
+      </div>
+      <?php endif; ?>
+
+      <?php if ($hist && !$solo_cierre && !$vista_nov): ?>
       <div class="fv-sec">
         <div class="fv-sec-head"><i class="bi bi-clock-history"></i> Historial</div>
         <div class="fv-sec-body">
@@ -1427,6 +1465,23 @@ $cabecera = function ($n, $extra = '') use ($pasos, $estado_paso, $hecho_por) {
     $('#fv-armar-btn').prop('disabled', mal);
   }
   $(document).on('input change', '.fv-armar-n', recalcArmar);
+  // Pedido de faltantes (2026-11-30): total de "A pedir" en vivo; marca en rojo lo que pasa de lo que falta.
+  function recalcFaltantes() {
+    var $f = $('#fv-form-faltantes'); if (!$f.length) return;
+    var t = 0, mal = false;
+    $f.find('input[name^="faltante["]').each(function () {
+      var v = String($(this).val()).trim(), n = parseInt(v, 10), falta = parseInt($(this).data('falta'), 10) || 0;
+      var ok = v === '' || /^\d+$/.test(v); // sin tope: se puede pedir más de lo que falta
+      $(this).toggleClass('is-invalid', !ok);
+      $(this).siblings('.fv-prop').toggleClass('d-none', !ok || n === falta);
+      if (!ok) mal = true;
+      if (/^\d+$/.test(v)) t += n;
+    });
+    $('#fv-falt-total').text(t);
+    $f.find('[type="submit"]').prop('disabled', mal || t <= 0);
+  }
+  $(document).on('input change', '#fv-form-faltantes input[name^="faltante["]', recalcFaltantes);
+  recalcFaltantes();
   recalcArmar();
 })();
 </script>

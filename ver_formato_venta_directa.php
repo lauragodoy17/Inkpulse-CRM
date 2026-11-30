@@ -188,7 +188,8 @@ $pend = fn($ok) => $ok ? '' : '<div class="fx-th-pend fx-noprint">Pendiente</div
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
           <a href="php/formato_vd_excel.php?id=<?= (int)$f['id'] ?>" class="fx-btn"><i class="bi bi-file-earmark-excel"></i> Descargar Excel</a>
           <button type="button" class="fx-btn" onclick="window.print()"><i class="bi bi-printer"></i> Imprimir</button>
-          <?php if ($en_vivo && !$f['reservado']): ?><a href="formato_venta_directa.php?id=<?= (int)$f['id'] ?>" class="fx-btn prim" title="Precios, auxiliares y cierre de dinero"><i class="bi bi-pencil-square"></i> Diligenciar</a><?php endif; ?>
+          <?php if ($en_vivo && !$f['reservado']): ?><a href="formato_venta_directa.php?id=<?= (int)$f['id'] ?>" class="fx-btn prim" title="Cierre del formato"><i class="bi bi-pencil-square"></i> Diligenciar</a><?php endif; ?>
+          <?php /* Formato cerrado (2026-11-30, la usuaria): pedido de faltantes y Excel adjuntos después del cierre. */ if ($f['activo'] && !$f['reservado'] && $f['etapa'] >= FVD_ETAPA_CERRADO): ?><a href="formato_venta_directa.php?id=<?= (int)$f['id'] ?>&vista=novedades#fv-novedades" class="fx-btn prim" title="Pedido de faltantes y Excel adjuntos"><i class="bi bi-exclamation-diamond"></i> Novedades</a><?php endif; ?>
         </div>
       </div>
 
@@ -210,7 +211,11 @@ $pend = fn($ok) => $ok ? '' : '<div class="fx-th-pend fx-noprint">Pendiente</div
           <div><b>Pedidos:</b>
             <?php if ($f['reservado']): ?>Aún sin pedidos<?php endif; ?>
             <?php foreach (array_values(array_filter(explode(',', (string)$f['ids_pedidos']))) as $i => $c): $idp = (int)substr($c, 1); ?><?= $i ? ', ' : '' ?><a href="pedido_colegio.php?id_pedido=<?= $idp ?>" target="_blank">#<?= $idp ?></a><?php endforeach; ?>
-            · Período <?= $h($f['periodo']) ?></div>
+            · Período <?= $h($f['periodo']) ?>
+            <?php /* Pedidos de faltantes anclados al formato (2026-11-30) */ $nv_ped = fvdn_pedidos($bdd, $f['id']); if ($nv_ped): ?> · Faltantes:
+              <?php foreach ($nv_ped as $i => $p): ?><?= $i ? ', ' : '' ?><a href="pedido_colegio.php?id_pedido=<?= (int)$p['id'] ?>" target="_blank">#<?= (int)$p['id'] ?></a> (<?= $h($p['estado_texto']) ?>)<?php endforeach; endif; ?></div>
+          <?php $nv_adj = fvdn_adjuntos($bdd, $f['id']); if ($nv_adj): ?><div class="fx-noprint"><b>Adjuntos:</b>
+            <?php foreach ($nv_adj as $i => $a): ?><?= $i ? ', ' : '' ?><a href="php/formato_vd_adjunto.php?id=<?= (int)$f['id'] ?>&adj=<?= (int)$a['id'] ?>"><?= $h($a['nombre']) ?></a><?php endforeach; ?></div><?php endif; ?>
           <div><b>Solicitó:</b> <?= $h($f['usuario'] ?: '—') ?> · <?= $h(date('d/m/Y g:i A', strtotime($f['created_at']))) ?></div>
         </div>
 
@@ -297,38 +302,41 @@ $pend = fn($ok) => $ok ? '' : '<div class="fx-th-pend fx-noprint">Pendiente</div
         <div class="fx-obs"><div>Observaciones de la recepción (justifica cualquier diferencia)</div><div><?= $h($f['obs_recepcion']) ?></div></div>
 
 <?php else: ?>
-<?php if ($cl): /* tabla por grado del cierre de ventas (2026-11-26) */ ?>
+<?php if ($cl): /* Juego de inventario a precio de venta a padre (2026-11-30, la usuaria): igual que el cierre de
+   formato_venta_directa.php; cada columna lleva sus documentos (pedidos, remisiones de WO hoy y devoluciones). */
+  $cp = fvdl_todo_suelto($bdd, $f, $cl_filas);
+  $dc = fvd_documentos_columnas($bdd, $f);
+  $varios_ped = count($dc['pedidos']) > 1;
+  $cp_tot = ['sol' => 0, 'rem' => 0, 'dev' => 0, 'vend' => 0];
+  foreach ($cp['filas'] as $r) { $cp_tot['sol'] += (int)$r['solicitado']; $cp_tot['rem'] += (int)$r['remisionado']; $cp_tot['dev'] += (int)$r['devuelto']; $cp_tot['vend'] += (int)$r['vendido']; } ?>
+        <p class="fx-sec">Juego de inventario</p>
         <div class="table-responsive">
           <table class="fx-tabla">
-            <thead><tr><th style="text-align:left;">Libro</th><th>Solicitado<?php $enc_sol = fvd_encabezado_solicitud($f); if ($enc_sol !== ''): ?><div class="fx-th-ref"><?= $h($enc_sol) ?></div><?php endif; ?></th>
-              <th>Remisionado<?php $enc_rem = fvd_encabezado_remisiones($f); if ($enc_rem !== ''): ?><div class="fx-th-ref"><?= $h($enc_rem) ?></div><?php endif; ?></th>
-              <th>Devuelto<?php foreach ($f['legalizacion']['todas'] ?? [] as $i_dv => $dv_h): ?><div class="fx-th-ref"><?= $n_devs > 1 ? ($i_dv + 1) . 'ª: ' : '' ?>Devolución #<?= (int)$dv_h['id'] ?></div><?php endforeach; ?></th>
-              <th>Vendido</th><th>En kits</th><th>Suelto</th><?php if ($cl["novedades"]): ?><th>Sin inventario</th><?php endif; ?><th>Precio</th><th>Total</th><?php if ($cl['manual']): ?><th>Total sin inventario</th><?php endif; ?></tr></thead>
-            <?php $cl_cols = (($cl['novedades'] ? 10 : 9) + ($cl['manual'] ? 1 : 0)); ?>
-            <?php foreach ($cl['grados'] as $g): ?>
+            <thead><tr><th style="text-align:left;">Libro</th>
+              <th>Solicitado<?php foreach ($dc['pedidos'] as $idp): ?><div class="fx-th-ref"><a href="pedido_colegio.php?id_pedido=<?= (int)$idp ?>" target="_blank">Pedido #<?= (int)$idp ?></a></div><?php endforeach; ?></th>
+              <th>Remisionado<?php if ($dc['error_wo']): ?><div class="fx-th-ref">No se pudo consultar World Office</div>
+                <?php else: foreach ($dc['remisiones'] as $rm): if ($rm['documentos']): foreach ($rm['documentos'] as $doc): ?><div class="fx-th-ref"><?= $h($doc) ?><?= $varios_ped ? ' (#' . (int)$rm['pedido'] . ')' : '' ?></div><?php endforeach; else: ?><div class="fx-th-ref"><?= $varios_ped ? '#' . (int)$rm['pedido'] . ': ' : '' ?>Sin remisión en WO</div><?php endif; endforeach; endif; ?></th>
+              <th>Devuelto<?php foreach ($dc['devoluciones'] as $i_dv => $idd): ?><div class="fx-th-ref"><?= count($dc['devoluciones']) > 1 ? ($i_dv + 1) . 'ª: ' : '' ?><a href="devolucion_colegio.php?id_pedido=<?= (int)$idd ?>" target="_blank">Devolución #<?= (int)$idd ?></a></div><?php endforeach; ?><?= $dc['devoluciones'] ? '' : '<div class="fx-th-ref">Sin devolución</div>' ?></th>
+              <th>Vendido<div class="fx-th-ref"><?= $h(fvd_numero($f['consecutivo'])) ?></div></th><th>Precio venta padre</th><th>Total</th></tr></thead>
+            <?php foreach ($cp['grados'] as $g): ?>
             <tbody>
-              <tr class="fx-grado<?= $g['faltante'] ? ' fx-grado-falta' : '' ?>"><td colspan="<?= $cl_cols ?>"><?= $h(mb_strtoupper($g['grado'])) ?><?= $g['faltante'] ? ' · REMISIONADO MENOR QUE LO SOLICITADO' : '' ?></td></tr>
-              <?php foreach ($g['paquetes'] as $p): /* un renglón por paquete: kits × precio del paquete (2026-11-27) */ ?>
-              <tr style="background:#f5f3ff;"><td colspan="5"><b><?= $h($p['paquete']) ?></b><div class="fx-det">Cada kit lleva 1 de: <?= $h(implode(', ', array_column($p['libros'], 'nombre'))) ?></div></td>
-                <td class="c"><b><?= (int)$p['kits'] ?></b></td><td class="c fx-det">kit(s) ×</td><?php if ($cl['novedades']): ?><td></td><?php endif; ?>
-                <td class="r"><?= $pesos($p['precio']) ?></td><td class="r"><b><?= $pesos($p['total']) ?></b></td><?php if ($cl['manual']): ?><td></td><?php endif; ?></tr>
+              <tr class="fx-grado<?= $g['faltante'] ? ' fx-grado-falta' : '' ?>"><td colspan="7"><?= $h(mb_strtoupper($g['grado'])) ?><?= $g['faltante'] ? ' · REMISIONADO MENOR QUE LO SOLICITADO' : '' ?></td></tr>
+              <?php foreach ($g['paquetes'] as $p): /* el paquete solo como referencia de precio */ ?>
+              <tr style="background:#f5f3ff;"><td colspan="5"><b><?= $h($p['paquete']) ?></b><div class="fx-det">Lleva: <?= $h(implode(', ', array_column($p['libros'], 'nombre'))) ?></div></td>
+                <td class="r"><?= (float)$p['precio_adopcion'] > 0 ? $pesos($p['precio_adopcion']) : 'Sin precio' ?><div class="fx-det">Precio del paquete</div></td><td class="r fx-det">Referencia</td></tr>
               <?php endforeach; ?>
               <?php foreach ($g['filas'] as $r): ?>
               <tr><td><?= $h($r['libro']) ?><?= $r['curso'] ? ' <span class="fx-det">(solo ' . $h($r['grado']) . ')</span>' : '' ?><?= $r['plan_lector'] ? ' <span class="fx-det">(Plan lector)</span>' : '' ?></td>
                 <td class="c"><?= (int)$r['solicitado'] ?></td><td class="c"<?= $r['faltante'] ? ' style="background:#fde047;font-weight:800;"' : '' ?>><?= (int)$r['remisionado'] ?></td><td class="c"><?= (int)$r['devuelto'] ?></td><td class="c"><b><?= (int)$r['vendido'] ?></b></td>
-                <td class="c"><?= (int)$r['en_kit'] ?></td><td class="c"><?= (int)$r['suelto_ef'] ?></td><?php if ($cl['novedades']): ?><td class="c"><?= (int)$r['sin_inventario'] ?></td><?php endif; ?>
-                <td class="r"><?= $pesos($r['precio_suelto']) ?></td><td class="r"><?= $pesos($r['total_suelto']) ?></td><?php if ($cl['manual']): ?><td class="r"><?= $pesos($r['total_sinv']) ?></td><?php endif; ?></tr>
+                <td class="r"><?= (float)$r['precio_suelto'] > 0 ? $pesos($r['precio_suelto']) : 'Sin precio' ?></td><td class="r"><?= $pesos($r['total_suelto']) ?></td></tr>
               <?php endforeach; ?>
             </tbody>
             <?php endforeach; ?>
-            <tfoot>
-              <tr><td colspan="<?= $cl_cols - 1 ?>">TOTAL KITS (<?= (int)$cl['kits'] ?> kit(s) × precio del paquete)</td><td class="r"><?= $pesos($cl['total_kit']) ?></td></tr>
-              <tr><td colspan="<?= $cl_cols - 1 ?>">TOTAL SUELTOS</td><td class="r"><?= $pesos($cl['total_suelto']) ?></td></tr>
-              <?php if ($cl['manual']): ?><tr><td colspan="<?= $cl_cols - 1 ?>">TOTAL SIN INVENTARIO (sin inventario × precio)</td><td class="r"><?= $pesos($cl['total_sinv']) ?></td></tr><?php endif; ?>
-              <tr><td colspan="<?= $cl_cols - 1 ?>">GRAN TOTAL</td><td class="r"><?= $pesos($cl['gran_total']) ?></td></tr>
-            </tfoot>
+            <tfoot><tr><td class="c">TOTAL</td><td class="c"><?= $cp_tot['sol'] ?></td><td class="c"><?= $cp_tot['rem'] ?></td><td class="c"><?= $cp_tot['dev'] ?></td><td class="c"><?= $cp_tot['vend'] ?></td><td></td><td class="r"><?= $pesos($cp['gran_total']) ?></td></tr></tfoot>
           </table>
         </div>
+        <?php if ($cp['sin_precio']): ?><div class="fx-det" style="margin-top:6px;color:#dc2626;">Falta el precio de venta a padre de: <?= $h(implode(', ', $cp['sin_precio'])) ?>.</div><?php endif; ?>
+        <?php if ($f['etapa'] >= FVD_ETAPA_CERRADO && round((float)$f['total_venta']) != round((float)$cp['gran_total'])): ?><div class="fx-det fx-noprint" style="margin-top:6px;">Este formato se cerró con otro cálculo por un total de <?= $pesos($f['total_venta']) ?>; la tabla muestra lo vendido a precio de venta a padre de hoy.</div><?php endif; ?>
 <?php else: ?>
         <div class="table-responsive">
           <table class="fx-tabla">
@@ -365,52 +373,8 @@ $pend = fn($ok) => $ok ? '' : '<div class="fx-th-pend fx-noprint">Pendiente</div
         </div>
 <?php endif; /* fin tabla por grado / tabla anterior */ ?>
 
-        <?php if ($sin_bodega): ?>
+        <?php /* Sin datos de la operación ni cierre de dinero (2026-11-30, la usuaria): solo las firmas de bodega. */ if (!$sin_bodega): ?>
         <div class="fx-caja">
-          <div>
-            <p class="fx-sec" style="margin-top:0;">Datos de la operación</p>
-            <table>
-              <tr><td>Total de cajas:</td><td class="r"><?= $f['total_cajas'] !== null ? (int)$f['total_cajas'] : '' ?></td></tr>
-              <tr><td>Devolución InkPulse:</td><td class="r"><?= $f['legalizacion'] ? $h($f['legalizacion']['texto']) : '' ?></td></tr>
-              <tr><td>Auxiliares:</td><td class="r" style="white-space:normal;"><?= $h(fvd_auxiliares_texto($f)) ?></td></tr>
-              <tr><td>Valor total inventario devuelto</td><td class="r"><?= $pesos($f['valor_inventario']) ?></td></tr>
-            </table>
-          </div>
-          <div>
-            <p class="fx-sec" style="margin-top:0;">Cierre de dinero</p>
-            <table>
-              <tr><td>Base entregada:</td><td class="r"><?= $pesos($f['base_entregada']) ?></td></tr>
-              <tr><td>Gastos:</td><td class="r"><?= $pesos($f['gastos']) ?></td></tr>
-              <tr><td>Valor auxiliares:</td><td class="r"><?= $pesos($f['auxiliares_total']) ?></td></tr>
-              <tr><td>Base devuelta:</td><td class="r"><?= $pesos($f['base_devuelta']) ?></td></tr>
-              <tr><td>Efectivo</td><td class="r"><?= $pesos($f['efectivo']) ?></td></tr>
-              <tr><td>Datáfono</td><td class="r"><?= $pesos($f['datafono']) ?></td></tr>
-              <tr><td>Bre-B</td><td class="r"><?= $pesos($f['breb']) ?></td></tr>
-              <tr><td>Suma total recaudada</td><td class="r"><strong><?= $pesos($f['suma_total']) ?></strong></td></tr>
-              <tr><td>Total venta</td><td class="r"><strong><?= $pesos($f['total_venta']) ?></strong></td></tr>
-              <tr><td>Diferencia</td><td class="r" style="color:<?= round((float)$f['diferencia']) == 0 ? '#15803d' : '#dc2626' ?>;font-weight:700;"><?= $pesos($f['diferencia']) ?></td></tr>
-            </table>
-          </div>
-        </div>
-        <?php else: ?>
-        <div class="fx-caja">
-          <table>
-            <tr><td>Aux. bodega que entrega mercancía:</td><td class="r"><?= $h($f['aux_entrega']) ?></td></tr>
-            <tr><td>Total de cajas:</td><td class="r"><?= $f['total_cajas'] !== null ? (int)$f['total_cajas'] : '' ?></td></tr>
-            <tr><td>Devolución InkPulse:</td><td class="r"><?= $f['legalizacion'] ? $h($f['legalizacion']['texto']) : '' ?></td></tr>
-            <tr><td>Base entregada:</td><td class="r"><?= $pesos($f['base_entregada']) ?></td></tr>
-            <tr><td>Gastos:</td><td class="r"><?= $pesos($f['gastos']) ?></td></tr>
-            <tr><td>Valor auxiliares:</td><td class="r"><?= $pesos($f['auxiliares_total']) ?></td></tr>
-            <tr><td>Base devuelta:</td><td class="r"><?= $pesos($f['base_devuelta']) ?></td></tr>
-            <tr><td>Efectivo</td><td class="r"><?= $pesos($f['efectivo']) ?></td></tr>
-            <tr><td>Datáfono</td><td class="r"><?= $pesos($f['datafono']) ?></td></tr>
-            <tr><td>Bre-B</td><td class="r"><?= $pesos($f['breb']) ?></td></tr>
-            <tr><td>Suma total</td><td class="r"><?= $pesos($f['suma_total']) ?></td></tr>
-            <tr><td>Valor total inventario</td><td class="r"><?= $pesos($f['valor_inventario']) ?></td></tr>
-            <tr><td>Diferencia</td><td class="r" style="color:<?= round((float)$f['diferencia']) == 0 ? '#15803d' : '#dc2626' ?>;font-weight:700;"><?= $pesos($f['diferencia']) ?></td></tr>
-            <tr><td>Aux. bodega que recibe mercancía:</td><td class="r"><?= $h($f['aux_recibe']) ?></td></tr>
-            <tr><td>Fecha y hora recibido:</td><td class="r"><?= $f['recibido_at'] ? $h(date('d/m/Y g:i A', strtotime($f['recibido_at']))) : '' ?></td></tr>
-          </table>
           <table class="fx-firmas">
             <tr><td>Firma aux. bodega que entrega<?= $firma('entrega_aux') ?></td></tr>
             <tr><td>Firma responsable de la venta<?= $firma('entrega_resp') ?></td></tr>
@@ -419,7 +383,7 @@ $pend = fn($ok) => $ok ? '' : '<div class="fx-th-pend fx-noprint">Pendiente</div
         </div>
         <?php endif; ?>
 
-        <div class="fx-obs"><div>Observaciones</div><div><?= $h($f['observaciones']) ?><?= $f['obs_recepcion'] && !$sin_bodega ? "\n\nRecepción en bodega: " . $h($f['obs_recepcion']) : '' ?><?= $f['obs_cierre'] ? "\n\nCierre de dinero: " . $h($f['obs_cierre']) : '' ?></div></div>
+        <div class="fx-obs"><div>Observaciones</div><div><?= $h($f['observaciones']) ?><?= $f['obs_recepcion'] && !$sin_bodega ? "\n\nRecepción en bodega: " . $h($f['obs_recepcion']) : '' ?></div></div>
         <?php /* Historial de etapas: ya no se muestra en el formato (2026-11-19, la usuaria). */ ?>
 <?php endif; ?>
         <div class="fx-pie"><span><?= $h(fvd_numero($f['consecutivo'])) ?> · <?= $h($f['colegio']) ?></span><span>Impreso el <?= date('d/m/Y g:i A') ?> por <?= $h($impreso_por ?: '—') ?></span></div>

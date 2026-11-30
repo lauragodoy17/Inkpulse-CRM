@@ -15,6 +15,9 @@
  *   recepcion            recepción en bodega con firma                          → etapa 6
  *   dinero_borrador      guarda el cierre de dinero (no cambia la etapa)
  *   dinero_cerrar        confirma el cierre de dinero                           → etapa 7
+ *   cierre_padre         (2026-11-30) cierra con todo lo vendido suelto a precio de venta a padre, sin dinero → etapa 7
+ *   pedido_faltantes     (2026-11-30) crea un pedido con los libros que faltaron y lo ancla al formato (no cambia la etapa)
+ *   adjunto_subir / adjunto_quitar  (2026-11-30) adjunta o quita un Excel del formato (no cambia la etapa)
  */
 require_once("aut.php");
 require_once("../conexion/bdd.php");
@@ -41,6 +44,10 @@ $mensajes = [
     "armar_paquetes" => "Paquetes armados; el total de venta se recalculó.",
     "dinero_borrador" => "Cierre de dinero guardado.",
     "dinero_cerrar" => "Operación cerrada.",
+    "cierre_padre" => "Operación cerrada a precio de venta a padre.",
+    "pedido_faltantes" => "Pedido de faltantes creado y anclado al formato.",
+    "adjunto_subir" => "Archivo adjuntado al formato.",
+    "adjunto_quitar" => "Archivo quitado del formato.",
 ];
 // Si PHP descartó el envío por tamaño (post_max_size), llegan vacíos $_POST y $_FILES.
 if ($_SERVER["REQUEST_METHOD"] === "POST" && !$_POST && (int)($_SERVER["CONTENT_LENGTH"] ?? 0) > 0) {
@@ -74,11 +81,16 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && !$_POST && (int)($_SERVER["CONTENT_
             case "armar_paquetes": $res = fvd_armar_paquetes($bdd, $f, $_POST); break;
             case "dinero_borrador": $res = fvd_guardar_dinero($bdd, $f, $_POST, false); break;
             case "dinero_cerrar": $res = fvd_guardar_dinero($bdd, $f, $_POST, true); break;
+            case "cierre_padre": $res = fvd_cerrar_padre($bdd, $f); break;
+            case "pedido_faltantes": $res = fvdn_crear_pedido($bdd, $f, $_POST); break;
+            case "adjunto_subir": $res = fvdn_subir_adjunto($bdd, $f, $_POST, $_FILES); break;
+            case "adjunto_quitar": $res = fvdn_quitar_adjunto($bdd, $f, (int)($_POST["id_adjunto"] ?? 0)); break;
         }
     }
 }
 if (!$error && $res["ok"]) {
     $msg = $mensajes[$accion];
+    if ($accion === "pedido_faltantes") $msg = "Pedido #" . (int)$res["id_pedido"] . " creado con los libros que faltaron y anclado al formato. Sigue el flujo normal de aprobación.";
     if ($accion === "devolucion_generar" || $accion === "devolucion_vincular") {
         // La devolución documentada confirma y calcula el cierre del inventario sola (fvd_avanzar_automatico).
         $hecha = $accion === "devolucion_vincular" ? "Devolución #" . (int)$res["id_devolucion"] . " vinculada" : "Devolución generada";
@@ -88,11 +100,13 @@ if (!$error && $res["ok"]) {
         if (!empty($res["saldo"])) $msg .= " Saldo " . $res["saldo"]["numero"] . " por $ " . number_format($res["saldo"]["total"], 0, ",", ".") . ".";
     }
     // Cierre confirmado (2026-11-13): se abre el formato completo para imprimir.
-    if ($accion === "dinero_cerrar") {
+    if ($accion === "dinero_cerrar" || $accion === "cierre_padre") {
         header("Location: ../ver_formato_venta_directa.php?id=" . (int)$res["id"]);
         exit;
     }
-    header("Location: ../formato_venta_directa.php?id=" . (int)$res["id"] . "&ink_status=success&ink_msg=" . urlencode($msg));
+    $nov = in_array($accion, ["pedido_faltantes", "adjunto_subir", "adjunto_quitar"], true);
+    $ancla = $nov ? (($_POST["vista"] ?? "") === "novedades" ? "&vista=novedades" : "") . "#fv-novedades" : "";
+    header("Location: ../formato_venta_directa.php?id=" . (int)$res["id"] . "&ink_status=success&ink_msg=" . urlencode($msg) . $ancla);
     exit;
 }
 $error = $error ?? $res["error"];

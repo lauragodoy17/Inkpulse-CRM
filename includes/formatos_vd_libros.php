@@ -667,3 +667,45 @@ function fvdl_gran_total(PDO $bdd, array $f) {
     if (!$filas) return null;
     return fvdl_calcular($bdd, $f, $filas)['gran_total'];
 }
+
+/* ── Cierre a precio de venta a padre (2026-11-30, la usuaria) ──
+ * El cierre de dinero muestra solo el bloque "Juego de inventario" (Solicitado, Remisionado, Devuelto, Vendido) y no se
+ * edita: cada libro vendido se cobra suelto a su precio de venta a padre de la adopción (presupuestos.precio_venta_final),
+ * sin kits; el paquete solo muestra su precio de la adopción como referencia. */
+
+/** Precio de venta a padre de la adopción por libro: [id_libro => precio] (0 si no está configurado). */
+function fvdl_precios_padre(PDO $bdd, array $f, array $idsLibro) {
+    $idsLibro = array_values(array_unique(array_filter(array_map('intval', $idsLibro))));
+    if (!$idsLibro) return [];
+    // Filas de título "limpias" (sin precio editado ni de la remisión): fvd_precios_base cae en el precio venta padre.
+    $fake = ['items' => [], 'id_colegio' => $f['id_colegio'], 'id_periodo' => $f['id_periodo'], 'legalizacion' => null];
+    foreach ($idsLibro as $l) $fake['items'][] = ['tipo' => 'titulo', 'id_libro' => $l, 'id_paquete' => null, 'clave' => 'L' . $l];
+    $p = fvd_precios_actuales($bdd, $fake);
+    $res = [];
+    foreach ($idsLibro as $l) $res[$l] = (float)($p['L' . $l]['precio'] ?? 0);
+    return $res;
+}
+
+/**
+ * Tabla del cierre con todo lo vendido suelto a precio de venta a padre: fvdl_calcular con Suelto = Vendido, Sin inventario
+ * = 0, kits = 0 y precio suelto = precio venta padre. $filas = fvdl_filas (null = las guardadas). Devuelve lo mismo que
+ * fvdl_calcular más 'filas_guardar' (las filas así, para guardarlas al cerrar) y 'kits_guardar'; null sin tabla por grado.
+ */
+function fvdl_todo_suelto(PDO $bdd, array $f, ?array $filas = null) {
+    $filas = $filas ?? fvdl_filas($bdd, $f['id']);
+    if (!$filas) return null;
+    $padre = fvdl_precios_padre($bdd, $f, array_column($filas, 'id_libro'));
+    foreach ($filas as &$r) {
+        $r['suelto'] = max(0, (int)$r['remisionado'] - (int)$r['devuelto']);
+        $r['sin_inventario'] = 0;
+        $r['precio_suelto'] = $padre[(int)$r['id_libro']] ?? 0;
+    }
+    unset($r);
+    $kits = array_map(fn($k) => ['kits' => 0, 'precio' => null], fvdl_kits($bdd, $f['id']));
+    $cl = fvdl_calcular($bdd, ['libros_novedades' => FVDL_MANUAL] + $f, $filas, null, $kits);
+    $cl['errores'] = array_values(array_filter($cl['errores'], fn($e) => strpos($e, 'precio suelto') === false));
+    $cl['sin_precio'] = array_values(array_map(fn($r) => $r['libro'], array_filter($cl['filas'], fn($r) => $r['suelto'] > 0 && (float)$r['precio_suelto'] <= 0)));
+    $cl['filas_guardar'] = $filas;
+    $cl['kits_guardar'] = $kits;
+    return $cl;
+}

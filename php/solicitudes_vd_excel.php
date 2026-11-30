@@ -74,6 +74,7 @@ foreach ($colegios as $col) {
         } elseif ($x) {
             foreach ($K as $k => $c) if ($x[$k] !== null) $h->setCellValue("$c$r", (int)$x[$k]);
             if ($x['remisionado'] === null) $obs[] = 'El pedido aún no está entregado';
+            elseif (!empty($x['segun_solicitado'])) $obs[] = 'Sin remisión en WO: se toma lo solicitado';
             elseif ($x['sin_remision']) $obs[] = 'Sin remisión en WO';
         }
         $h->setCellValue("L$r", implode('; ', $obs));

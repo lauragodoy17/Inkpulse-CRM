@@ -92,7 +92,8 @@ $pesos = fn($v) => '$ ' . number_format((float)$v, 0, ',', '.');
                 <td><?= htmlspecialchars($f['usuario'] ?? '') ?></td>
                 <?php /* 2026-11-24 (la usuaria): se entra al formato (hoja en vivo: solicitado, remisionado, devuelto, vendido), no a las etapas. */ ?>
                 <td style="white-space:nowrap"><a href="ver_formato_venta_directa.php?id=<?= (int)$f['id'] ?>" class="lm-btn-ver"><i class="bi bi-file-earmark-text"></i> Ver formato</a>
-                  <?php if (!$anulado && !$reservado_f && (int)$f['etapa'] < FVD_ETAPA_CERRADO): ?><a href="formato_venta_directa.php?id=<?= (int)$f['id'] ?>" class="lm-btn-ver" title="Precios, auxiliares y cierre de dinero"><i class="bi bi-pencil-square"></i> Diligenciar</a><?php endif; ?></td>
+                  <?php if (!$anulado && !$reservado_f && (int)$f['etapa'] < FVD_ETAPA_CERRADO): ?><a href="formato_venta_directa.php?id=<?= (int)$f['id'] ?>" class="lm-btn-ver" title="Precios, auxiliares y cierre de dinero"><i class="bi bi-pencil-square"></i> Diligenciar</a><?php endif; ?>
+                  <?php /* Formato cerrado (2026-11-30, la usuaria): sigue abierto a novedades (pedido de faltantes y Excel adjuntos). */ if (!$anulado && !$reservado_f && (int)$f['etapa'] >= FVD_ETAPA_CERRADO): ?><a href="formato_venta_directa.php?id=<?= (int)$f['id'] ?>&vista=novedades#fv-novedades" class="lm-btn-ver" title="Pedido de faltantes y Excel adjuntos"><i class="bi bi-exclamation-diamond"></i> Novedades</a><?php endif; ?></td>
               </tr>
               <?php endforeach; ?>
             </tbody>

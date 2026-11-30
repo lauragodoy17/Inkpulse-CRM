@@ -33,6 +33,7 @@ require_once __DIR__ . '/devoluciones_vd_datos.php';
 require_once __DIR__ . '/historial_estados.php';
 require_once __DIR__ . '/pedidos_venta_directa.php';
 require_once __DIR__ . '/formatos_vd_libros.php'; // tabla por grado del cierre de ventas (2026-11-26)
+require_once __DIR__ . '/formatos_vd_novedades.php'; // pedido de faltantes y adjuntos Excel (2026-11-30)
 
 const FVD_ESTADO_ACTIVO = 1;
 const FVD_ESTADO_ANULADO = 3;
@@ -206,6 +207,7 @@ function fvd_asegurar_tablas(PDO $bdd) {
     }
     // Tabla por grado del cierre de ventas: libros con Kit / Suelto y kits armados solos (2026-11-26, formatos_vd_libros.php).
     fvdl_asegurar_tabla($bdd);
+    fvdn_asegurar_tablas($bdd); // pedidos de faltantes y adjuntos (2026-11-30)
     // Formatos creados antes del flujo por etapas (2026-10-22).
     if (!$bdd->query("SHOW COLUMNS FROM formatos_vd LIKE 'etapa'")->fetch()) {
         foreach (["ALTER TABLE formatos_vd ADD COLUMN etapa TINYINT NOT NULL DEFAULT 1 AFTER ids_pedidos",
@@ -2147,6 +2149,61 @@ function fvd_guardar_dinero(PDO $bdd, array $f, array $post, $cerrar) {
         if ($cerrar) fvd_pasar_etapa($bdd, $f['id'], FVD_ETAPA_CERRADO, round($d['diferencia']) != 0 ? 'Diferencia $ ' . number_format($d['diferencia'], 0, ',', '.') . ' justificada' : null);
         return null;
     }, 'cierre dinero');
+}
+
+/**
+ * Cierre a precio de venta a padre (2026-11-30, la usuaria): sin responsable, auxiliares, cajas ni dinero. Cierra el formato
+ * con todo lo vendido suelto a precio de venta a padre (fvdl_todo_suelto) y lo guarda en la tabla por grado (Suelto =
+ * Vendido, kits en 0) para que el consolidado y el Excel del cierre den el mismo total. El recaudo que ya estuviera guardado
+ * se conserva; la diferencia se recalcula contra el nuevo total.
+ */
+function fvd_cerrar_padre(PDO $bdd, array $f) {
+    if ($f['etapa'] !== FVD_ETAPA_RECIBIDO) return ['ok' => false, 'error' => 'El formato no está en el cierre de dinero.'];
+    $cl = fvdl_todo_suelto($bdd, $f);
+    if (!$cl) return ['ok' => false, 'error' => 'El formato no tiene la tabla del cierre. Recarga el formato e intenta de nuevo.'];
+    if ($cl['sin_precio']) {
+        return ['ok' => false, 'error' => 'Falta el precio de venta a padre de: ' . implode(', ', array_slice($cl['sin_precio'], 0, 5)) . (count($cl['sin_precio']) > 5 ? ' (y ' . (count($cl['sin_precio']) - 5) . ' más)' : '')
+            . '. Configúralo en Adopciones del colegio y vuelve a intentarlo.'];
+    }
+    [, $t] = fvd_conciliar($f, fvd_precios_actuales($bdd, $f));
+    $suma = (float)$f['efectivo'] + (float)$f['datafono'] + (float)$f['breb'];
+    $d = ['total_venta' => $cl['gran_total'], 'valor_inventario' => $t['valor_inventario'], 'suma_total' => $suma,
+          'diferencia' => round($suma - (float)$cl['gran_total'], 2), 'libros_novedades' => FVDL_MANUAL];
+    return fvd_en_transaccion($bdd, $f['id'], FVD_ETAPA_RECIBIDO, function () use ($bdd, $f, $d, $cl) {
+        $bdd->prepare("UPDATE formatos_vd SET " . implode(', ', array_map(fn($c) => "$c = ?", array_keys($d))) . ", updated_at = NOW() WHERE id = ?")
+            ->execute(array_merge(array_values($d), [(int)$f['id']]));
+        fvdl_guardar_filas($bdd, $f['id'], $cl['filas_guardar'], $cl['kits_guardar']);
+        fvd_pasar_etapa($bdd, $f['id'], FVD_ETAPA_CERRADO, 'Cerrado a precio de venta a padre');
+        return null;
+    }, 'cierre precio padre');
+}
+
+/**
+ * Documentos del formato para las columnas del cierre (2026-11-30, la usuaria): Solicitado = sus pedidos, Remisionado = las
+ * remisiones / facturas que World Office tiene HOY asociadas a la OP de cada pedido (nunca lo que quedó escrito en el CRM),
+ * Devuelto = sus devoluciones. Devuelve ['pedidos' => [id], 'remisiones' => [['pedido','documentos' => [texto]]],
+ * 'devoluciones' => [id], 'error_wo' => texto|null].
+ */
+function fvd_documentos_columnas(PDO $bdd, array $f) {
+    require_once __DIR__ . '/devoluciones_ventas_datos.php'; // dvv_documentos_de_ops
+    $claves = array_values(array_filter(array_map('trim', explode(',', (string)$f['ids_pedidos']))));
+    $res = ['pedidos' => array_map(fn($c) => (int)substr($c, 1), $claves), 'remisiones' => [], 'devoluciones' => array_map('intval', $f['legalizacion']['ids'] ?? []), 'error_wo' => null];
+    $opsDe = [];
+    $ops = [];
+    foreach ($claves as $c) foreach (dvd_ops_pedido($bdd, $c) as $op) { $opsDe[$c][] = (int)$op['id']; $ops[(int)$op['id']] = $op; }
+    $docsOp = [];
+    if ($ops) {
+        $wo = dvv_documentos_de_ops($bdd, array_values($ops));
+        if (!$wo['ok']) $res['error_wo'] = $wo['error'] ?: 'No se pudo consultar World Office.';
+        else foreach ($wo['documentos'] as $d) $docsOp[(int)$d['op']][trim($d['documento'])] = trim($d['documento']);
+    }
+    foreach ($claves as $c) {
+        $docs = [];
+        foreach ($opsDe[$c] ?? [] as $idOp) $docs += $docsOp[$idOp] ?? [];
+        natcasesort($docs);
+        $res['remisiones'][] = ['pedido' => (int)substr($c, 1), 'documentos' => array_values($docs)];
+    }
+    return $res;
 }
 
 /* ───────────────────────────── Anulación ───────────────────────────── */

@@ -74,6 +74,14 @@ $clase_estado = [1 => 'sv-e-pend', 2 => 'sv-e-aprob', 4 => 'sv-e-entr', 5 => 'sv
     .sv-comp td.vacio { color:#94a3b8; font-weight:500; }
     .sv-comp .sv-nota { display:block; font-size:.68rem; font-weight:500; color:#b45309; }
     .sv-comp td.err { color:#b91c1c; font-weight:500; font-size:.76rem; text-align:left; }
+    /* Documentos del pedido (2026-11-30) */
+    .sv-comp td.d { font-size:.8rem; white-space:nowrap; }
+    .sv-doc { display:inline-block; font-weight:700; font-size:.74rem; border-radius:6px; padding:1px 7px; margin:1px 2px 1px 0; text-decoration:none; white-space:nowrap; }
+    a.sv-doc:hover { text-decoration:none; filter:brightness(.95); }
+    .sv-doc-fvd { background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; }
+    .sv-doc-rem { background:#f1f5f9; color:#334155; border:1px solid #e2e8f0; font-weight:600; }
+    .sv-doc-dev { background:#fff7ed; color:#c2410c; border:1px solid #fed7aa; }
+    .sv-prog { display:block; font-size:.72rem; color:#6b21a8; }
     .sv-cargando { display:inline-block; width:14px; height:14px; border:2px solid #cbd5e1; border-top-color:#1d4ed8; border-radius:50%; animation:svGira .8s linear infinite; vertical-align:middle; }
     @keyframes svGira { to { transform:rotate(360deg); } }
   </style>
@@ -118,16 +126,27 @@ $clase_estado = [1 => 'sv-e-pend', 2 => 'sv-e-aprob', 4 => 'sv-e-entr', 5 => 'sv
         <div class="sv-comp-tit"><i class="bi bi-bar-chart-steps"></i> Comparativo en unidades</div>
         <div class="table-responsive" style="margin-bottom:22px;">
           <table class="sv-comp" id="sv-comp">
-            <thead><tr><th>Pedido</th><th>Fecha</th><th>Estado</th><th>Solicitado</th><th>Remisionado</th><th>Devuelto</th><th>Vendido</th></tr></thead>
+            <thead><tr><th>Pedido</th><th>Fecha de solicitud</th><th>Estado</th><th>Fecha de venta</th><th>Formato venta directa</th><th>Remisiones</th><th>Devoluciones</th><th>Solicitado</th><th>Remisionado</th><th>Devuelto</th><th>Vendido</th></tr></thead>
             <?php foreach ($colegios as $col):
-              $buscar_c = mb_strtolower($col['colegio'] . ' ' . implode(' ', array_map(fn($p) => '#' . $p['id'], $col['pedidos']))); ?>
+              $buscar_c = mb_strtolower($col['colegio'] . ' ' . implode(' ', array_map(fn($p) => '#' . $p['id']
+                  . ($p['formato'] ? ' no. ' . $p['formato']['consecutivo'] : '') . implode('', array_map(fn($d) => ' #' . $d['id'], $p['devoluciones'])), $col['pedidos'])));
+              // Fechas de venta del colegio aún sin formato: el pedido que todavía no entra a un formato va a una de ellas.
+              $programadas = array_values(array_filter($col['jornadas'], fn($j) => !$j['formato'])); ?>
             <tbody class="sv-comp-col" data-colegio="<?= (int)$col['id_colegio'] ?>" data-buscar="<?= $h($buscar_c) ?>">
-              <tr class="sv-comp-grupo"><td colspan="7"><i class="bi bi-building"></i> <?= $h($col['colegio']) ?> <span class="sv-comp-err"></span></td></tr>
+              <tr class="sv-comp-grupo"><td colspan="11"><i class="bi bi-building"></i> <?= $h($col['colegio']) ?> <span class="sv-comp-err"></span></td></tr>
               <?php foreach ($col['pedidos'] as $p): ?>
               <tr data-pedido="<?= (int)$p['id'] ?>">
                 <td><a href="pedido_colegio.php?id_pedido=<?= (int)$p['id'] ?>" target="_blank">#<?= (int)$p['id'] ?></a></td>
                 <td style="white-space:nowrap;"><?= $p['fecha'] ? $h(date('d/m/Y', strtotime($p['fecha']))) : '—' ?></td>
                 <td><span class="sv-e <?= $clase_estado[$p['estado']] ?? 'sv-e-proc' ?>"><?= $h($p['estado_txt'] ?: 'Estado ' . $p['estado']) ?></span></td>
+                <td class="d">
+                  <?php if ($p['formato']): ?><?= $h($fecha_txt($p['formato']['fecha_venta'])) ?>
+                  <?php elseif ($programadas): foreach ($programadas as $j): ?><span class="sv-prog" title="Fecha de venta programada del colegio; el pedido entra a su formato al registrar la devolución"><i class="bi bi-clock"></i> Programada <?= $h($fecha_txt($j['fecha'])) ?></span><?php endforeach; ?>
+                  <?php else: ?><span class="sv-sub">Sin fecha</span><?php endif; ?>
+                </td>
+                <td class="d"><?php if ($p['formato']): ?><a class="sv-doc sv-doc-fvd" href="ver_formato_venta_directa.php?id=<?= (int)$p['formato']['id'] ?>" title="<?= $h(fvd_numero($p['formato']['consecutivo'])) ?> · <?= $h(fvd_etapa_texto($p['formato']['etapa'])) ?>">No. <?= (int)$p['formato']['consecutivo'] ?></a><?php else: ?><span class="sv-sub">—</span><?php endif; ?></td>
+                <td class="d" data-k="remisiones"><span class="sv-cargando"></span></td>
+                <td class="d"><?php if ($p['devoluciones']): foreach ($p['devoluciones'] as $d): ?><a class="sv-doc sv-doc-dev" href="devolucion_colegio.php?id_pedido=<?= (int)$d['id'] ?>" title="Devolución del <?= $h($fecha_txt($d['fecha'])) ?>">#<?= (int)$d['id'] ?></a><?php endforeach; else: ?><span class="sv-sub">—</span><?php endif; ?></td>
                 <td class="n" data-k="solicitado"><span class="sv-cargando"></span></td>
                 <td class="n" data-k="remisionado"><span class="sv-cargando"></span></td>
                 <td class="n" data-k="devuelto"><span class="sv-cargando"></span></td>
@@ -135,12 +154,12 @@ $clase_estado = [1 => 'sv-e-pend', 2 => 'sv-e-aprob', 4 => 'sv-e-entr', 5 => 'sv
               </tr>
               <?php endforeach; ?>
               <?php if (count($col['pedidos']) > 1): ?>
-              <tr class="sv-comp-sub"><td colspan="3">Subtotal <?= $h($col['colegio']) ?></td><td class="n" data-s="solicitado"></td><td class="n" data-s="remisionado"></td><td class="n" data-s="devuelto"></td><td class="n" data-s="vendido"></td></tr>
+              <tr class="sv-comp-sub"><td colspan="7">Subtotal <?= $h($col['colegio']) ?></td><td class="n" data-s="solicitado"></td><td class="n" data-s="remisionado"></td><td class="n" data-s="devuelto"></td><td class="n" data-s="vendido"></td></tr>
               <?php endif; ?>
             </tbody>
             <?php endforeach; ?>
           </table>
-          <div class="sv-sub" style="margin-top:6px;">Unidades de libros (un paquete cuenta cada libro). Remisionado: lo despachado en World Office (remisiones CEUR y facturas FVE); solo en pedidos entregados. Vendido = remisionado − devuelto.</div>
+          <div class="sv-sub" style="margin-top:6px;">Fecha de venta: la del formato del pedido; si el pedido aún no entra a un formato, las fechas programadas del colegio. Remisiones: documentos CEUR / FVE que World Office tiene asociados a la OP del pedido ("(en V…)" = documento de una OP agrupada que se cuenta en ese otro pedido); si no hay ninguno, el remisionado es lo solicitado en el pedido. Unidades de libros (un paquete cuenta cada libro). Remisionado: lo despachado en World Office (remisiones CEUR y facturas FVE); solo en pedidos entregados. Vendido = remisionado − devuelto.</div>
         </div>
         <?php endif; ?>
       </div>
@@ -184,11 +203,15 @@ $('#sv-buscar').on('input', function () {
       if (!r || !r.ok) { error($g, (r && r.error) || 'No se pudo consultar.'); return; }
       $.each(r.pedidos, function (id, x) {
         var $tr = $g.find('tr[data-pedido="' + id + '"]');
+        var $rem = $tr.find('[data-k="remisiones"]');
+        if (!x.remisiones) $rem.html('<span class="sv-sub">—</span>').attr('title', 'El pedido aún no está entregado');
+        else if (!x.remisiones.length) $rem.html('<span class="sv-sub">Sin remisión en WO</span>').attr('title', 'World Office no tiene una remisión CEUR asociada a la OP de este pedido');
+        else $rem.html(x.remisiones.map(function (d) { return '<span class="sv-doc sv-doc-rem">' + $('<div>').text(d).html() + '</span>'; }).join(''));
         K.forEach(function (k) {
           var $td = $tr.find('[data-k="' + k + '"]');
           if (x[k] === null) { $td.text('—').addClass('vacio').attr('title', 'El pedido aún no está entregado'); return; }
           $td.text(fmt(x[k]));
-          if (k === 'remisionado' && x.sin_remision) $td.append('<small class="sv-nota">sin remisión en WO</small>');
+          if (k === 'remisionado' && x.segun_solicitado) $td.append('<small class="sv-nota">sin remisión en WO · se toma lo solicitado</small>');
         });
       });
       K.forEach(function (k) { $g.find('[data-s="' + k + '"]').text(fmt(r.total[k])); });
