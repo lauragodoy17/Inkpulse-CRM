@@ -478,3 +478,43 @@ function oc_historial_backorder(PDO $bdd, $idBackorder) {
         'movimientos' => $movs,
     ];
 }
+
+const OC_LISTADO_POR_PAGINA = 100;
+const OC_LISTADO_MAX_PAGINAS = 50;
+
+/**
+ * Todas las órdenes de compra (documentoTipo "OC") de World Office con su estado de recepción del CRM, para el listado
+ * (php/ordenes_compra_listar.php) y su Excel (php/ordenes_compra_excel.php). Recorre las páginas del servicio (100 por
+ * página, hasta OC_LISTADO_MAX_PAGINAS). Cada fila trae los campos de WO tal cual + numero_completo, fecha_iso,
+ * estado_recepcion y estado_recepcion_label. Devuelve ['ok','error','total','incompleto','data'].
+ */
+function oc_listar_ordenes(PDO $bdd) {
+    $filas = [];
+    $total = null;
+    for ($pagina = 0; $pagina < OC_LISTADO_MAX_PAGINAS; $pagina++) {
+        $resp = listar_ordenes_compra_wo($pagina, OC_LISTADO_POR_PAGINA);
+        $data = $resp['data'] ?? null;
+        // hacer_peticion_api_ventas() marca OK todo JSON válido, incluso un error del servicio:
+        // la respuesta buena es la que trae `content`.
+        if ($resp['status'] !== 'OK' || !is_array($data) || !array_key_exists('content', $data)) {
+            $detalle = $resp['mensaje_interno'] ?? ($data['detail'] ?? $data['message'] ?? $data['title'] ?? '');
+            return ['ok' => false, 'error' => 'No se pudo consultar World Office' . ($detalle !== '' ? ": $detalle" : '.'), 'total' => null, 'incompleto' => false, 'data' => []];
+        }
+        $total = (int)($data['totalElements'] ?? 0);
+        foreach ($data['content'] as $row) {
+            $row['numero_completo'] = trim(($row['prefijo'] ?? '') . ' ' . ($row['numero'] ?? ''));
+            $row['fecha_iso'] = (string)oc_fecha_iso($row['fecha'] ?? '');
+            $filas[] = $row;
+        }
+        if (!empty($data['last']) || empty($data['content'])) break;
+    }
+    // Estado de recepción registrado en el CRM; sin recepciones, "pendiente de recepción".
+    oc_crear_tablas($bdd);
+    $estados = oc_estados_recepcion($bdd, array_column($filas, 'id'));
+    foreach ($filas as &$f) {
+        $f['estado_recepcion'] = $estados[(int)$f['id']] ?? 'pendiente';
+        $f['estado_recepcion_label'] = OC_ESTADOS_ORDEN[$f['estado_recepcion']];
+    }
+    unset($f);
+    return ['ok' => true, 'error' => null, 'total' => $total, 'incompleto' => $total !== null && count($filas) < $total, 'data' => $filas];
+}

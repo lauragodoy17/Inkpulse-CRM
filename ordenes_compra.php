@@ -46,6 +46,8 @@ if (!in_array(intval($_SESSION["tipo"] ?? 0), [1, 2], true)) {
     }
     .oc-btn-abrir:hover { background:#2563eb; color:#fff; text-decoration:none; }
     .oc-filtro-estado { max-width:230px; height:38px; font-size:.85rem; }
+    .oc-btn-xls { display:inline-flex; align-items:center; gap:6px; height:38px; padding:0 14px; border-radius:8px; font-size:13px; font-weight:600; background:#f0fdf4; color:#15803d; border:1.5px solid #bbf7d0; text-decoration:none; white-space:nowrap; }
+    .oc-btn-xls:hover { background:#16a34a; color:#fff; border-color:#16a34a; text-decoration:none; }
   </style>
 </head>
 <body>
@@ -96,6 +98,7 @@ if (!in_array(intval($_SESSION["tipo"] ?? 0), [1, 2], true)) {
           <option value="completa">Recibida completamente</option>
           <option value="excedentes">Con excedentes</option>
         </select>
+        <a href="php/ordenes_compra_excel.php" id="oc-excel" class="oc-btn-xls" title="Descargar en Excel las órdenes con los filtros actuales y los productos de cada una"><i class="bi bi-file-earmark-excel"></i> Exportar Excel</a>
       </div>
 
       <div class="modern-card">
@@ -216,6 +219,11 @@ $(document).ready(function () {
     searchTimer = setTimeout(function () { table.draw(); }, 250);
   });
   $('#oc-filtro-estado').on('change', function () { table.draw(); });
+  // El Excel lleva los mismos filtros de la pantalla (búsqueda y estado de recepción).
+  $('#oc-excel').on('click', function () {
+    this.href = 'php/ordenes_compra_excel.php?' + $.param({ q: $('#oc-search').val().trim(), estado: $('#oc-filtro-estado').val() });
+    if (window.inkToast) inkToast('Generando el Excel: se consulta World Office, puede tardar unos segundos.', 'info');
+  });
 });
 </script>
 </body>
