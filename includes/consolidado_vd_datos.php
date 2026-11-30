@@ -234,3 +234,42 @@ function cvd_colegios(PDO $bdd, $idPeriodo) {
     foreach (cvd_formatos($bdd, $idPeriodo) as $f) $res[(int)$f['id_colegio']] = $f['colegio'];
     return $res;
 }
+
+/**
+ * Ventas por consecutivo (reporte_vd_ventas.php, 2026-11-30, la usuaria): una fila por venta directa (formato no anulado
+ * y con pedidos) dentro del alcance, en orden de consecutivo, con el colegio, la fecha, lo vendido (unidades y valor) y
+ * cómo se pagó (efectivo, datáfono, QR = Bre-B). Filtros: fechas de venta (desde/hasta, 'Y-m-d' o '') y período (0 = todos).
+ * Unidades = suma por título de cvd_vendido_formato. Venta sin cierre de dinero: 'cerrada' = false (pago aún sin registrar).
+ */
+function cvd_ventas_lista(PDO $bdd, $desde = '', $hasta = '', $idPeriodo = 0) {
+    [$alcance, $params] = dm_filtro_alcance_sql();
+    $sql = "SELECT f.*, c.colegio, c.dane, c.ciudad, pe.periodo
+            FROM formatos_vd f JOIN colegios c ON c.id = f.id_colegio LEFT JOIN periodos pe ON pe.id = f.id_periodo
+            WHERE f.estado <> " . FVD_ESTADO_ANULADO . " AND TRIM(f.ids_pedidos) <> ''" . $alcance;
+    if ($desde !== '') { $sql .= " AND f.fecha_venta >= ?"; $params[] = $desde; }
+    if ($hasta !== '') { $sql .= " AND f.fecha_venta <= ?"; $params[] = $hasta; }
+    if ($idPeriodo > 0) { $sql .= " AND f.id_periodo = ?"; $params[] = (int)$idPeriodo; }
+    $st = $bdd->prepare($sql . " ORDER BY f.consecutivo");
+    $st->execute($params);
+    $res = [];
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $f) {
+        $etapa = (int)$f['etapa'];
+        $vf = cvd_vendido_formato($bdd, $f);
+        $res[] = [
+            'id' => (int)$f['id'], 'consecutivo' => (int)$f['consecutivo'], 'fecha' => $f['fecha_venta'],
+            'id_colegio' => (int)$f['id_colegio'], 'colegio' => $f['colegio'], 'dane' => $f['dane'], 'ciudad' => $f['ciudad'], 'periodo' => $f['periodo'],
+            'responsable' => (string)$f['responsable'], 'etapa' => $etapa, 'estado_texto' => fvd_etapa_texto($etapa), 'cerrada' => $etapa >= FVD_ETAPA_CERRADO,
+            'unidades' => (int)array_sum(array_column($vf['libros'], 'u')), 'kits' => $vf['kits'],
+            'total_venta' => (float)$f['total_venta'], 'efectivo' => (float)$f['efectivo'], 'datafono' => (float)$f['datafono'],
+            'qr' => (float)$f['breb'], 'recaudo' => (float)$f['suma_total'], 'diferencia' => (float)$f['diferencia'],
+        ];
+    }
+    return $res;
+}
+
+/** 'Y-m-d' válida o ''. */
+function cvd_fecha_valida($v) {
+    $v = trim((string)$v);
+    $d = DateTime::createFromFormat('Y-m-d', $v);
+    return $d && $d->format('Y-m-d') === $v ? $v : '';
+}
