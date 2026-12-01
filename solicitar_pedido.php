@@ -243,6 +243,8 @@ if (in_array($_SESSION['tipo'], [1, 3, 10])) {
     }
     .sop-btn-save:hover { opacity:.9; transform:translateY(-1px); }
     .sop-btn-save:active { transform:translateY(0); }
+  .pc-badge-vd { display:inline-flex; align-items:center; gap:5px; margin-left:10px; vertical-align:middle; font-size:.78rem; font-weight:700;
+                 color:#9a3412; background:#ffedd5; border:1px solid #fdba74; border-radius:999px; padding:3px 11px; letter-spacing:.02em; }
   </style>
 </head>
 <body>
@@ -255,7 +257,7 @@ if (in_array($_SESSION['tipo'], [1, 3, 10])) {
       <div class="page-header">
         <div class="row">
           <div class="col-md-6 col-sm-12">
-            <div class="title"><h4>Solicitar pedido</h4></div>
+            <div class="title"><h4>Solicitar pedido<?php if ($es_vd_pedido): // canal "Venta directa - Eureka" (2026-12-01) ?> <span class="pc-badge-vd" title="La adopción de este colegio tiene el canal de venta &quot;Venta directa - Eureka&quot;"><i class="bi bi-shop"></i> Venta directa</span><?php endif; ?></h4></div>
             <nav aria-label="breadcrumb">
               <ol class="breadcrumb">
                 <li class="breadcrumb-item"><a href="colegios_pedidos.php?periodo=<?= $periodo_id ?>">Pedidos</a></li>

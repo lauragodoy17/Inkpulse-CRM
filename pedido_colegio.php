@@ -452,6 +452,8 @@ $ph_cant_aprob = $col_cant_aprob ? '' : ' d-print-none';
   }
   .pc-paq-tag { display:inline-flex; align-items:center; gap:4px; margin-top:3px; font-size:.7rem; font-weight:600; color:#4338ca; background:#eef2ff; border-radius:6px; padding:1px 7px; }
     /* Precio venta padre editable (venta directa, pedido Pendiente o Aprobado) */
+  .pc-badge-vd { display:inline-flex; align-items:center; gap:5px; margin-left:10px; vertical-align:middle; font-size:.78rem; font-weight:700;
+                 color:#9a3412; background:#ffedd5; border:1px solid #fdba74; border-radius:999px; padding:3px 11px; letter-spacing:.02em; }
     .pp-wrap { display:inline-flex; align-items:center; border:1.5px solid #d1d5db; border-radius:8px; background:#fff; padding:0 8px; min-width:110px; transition:border-color .15s, box-shadow .15s; }
     .pp-wrap:focus-within { border-color:#2563eb; box-shadow:0 0 0 3px rgba(37,99,235,.15); }
     .pp-wrap.pp-guardando { border-color:#94a3b8; }
@@ -481,6 +483,11 @@ $ph_cant_aprob = $col_cant_aprob ? '' : ' d-print-none';
                 Pedido <?= $ac['label'] ?>
               </h4>
             </div>
+                <?php if ($es_vd): // Canal "Venta directa - Eureka" en la adopción (o pedido marcado para Andrea): se avisa en el encabezado (2026-12-01). ?>
+                <span class="pc-badge-vd" title="La adopción de este colegio tiene el canal de venta &quot;Venta directa - Eureka&quot;">
+                  <i class="bi bi-shop"></i> Venta directa
+                </span>
+                <?php endif; ?>
             <nav aria-label="breadcrumb">
               <ol class="breadcrumb">
                 <li class="breadcrumb-item"><a href="lista_pedidos.php?tp=<?= $tp ?>">Pedidos</a></li>
