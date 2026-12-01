@@ -754,6 +754,30 @@
 		}
 	}
 
+	// Sobrecosto por paquete escrito en la previsualización ({"grado-número": valor}; 2026-12-01). Solo con "Paquetes" o
+	// "Ambos": se aplica a los paquetes que quedaron armados en este guardado. 0 es válido; vacío deja el campo sin valor.
+	$sc_paq_post = json_decode((string)($_POST['sobrecostos_paquete'] ?? ''), true);
+	if (is_array($sc_paq_post) && $sc_paq_post && puede_usar_tipo_adopcion()
+	    && in_array(tipo_adop_guardado($bdd, $_POST["id_colegio"], $_POST["periodo"]), [2, 3], true)) {
+		$req_paq_sc = $bdd->prepare("SELECT id, paquete, sobrecosto FROM paquetes_colegio WHERE id_colegio=? AND id_periodo=? AND id_grado=? AND numero=?");
+		$upd_paq_sc = $bdd->prepare("UPDATE paquetes_colegio SET sobrecosto=?, updated_at=NOW() WHERE id=?");
+		foreach ($sc_paq_post as $clave_sc_p => $valor_sc_p) {
+			if (!preg_match('/^(\d+)-([12])$/', (string)$clave_sc_p, $m_sc_p)) continue;
+			$txt_sc_p = preg_replace('/[^0-9.,]/', '', trim((string)$valor_sc_p));
+			if (preg_match('/^\d{1,3}(\.\d{3})+(,\d+)?$/', $txt_sc_p)) $txt_sc_p = str_replace('.', '', $txt_sc_p); // "5.000" = cinco mil
+			$txt_sc_p = str_replace(',', '.', $txt_sc_p);
+			$nuevo_sc_p = ($txt_sc_p !== '' && is_numeric($txt_sc_p) && (float)$txt_sc_p >= 0) ? round((float)$txt_sc_p, 2) : null;
+			$req_paq_sc->execute([(int)$_POST["id_colegio"], (int)$_POST["periodo"], (int)$m_sc_p[1], (int)$m_sc_p[2]]);
+			$paq_sc = $req_paq_sc->fetch(PDO::FETCH_ASSOC);
+			if (!$paq_sc) continue;
+			$viejo_sc_p = $paq_sc['sobrecosto'] !== null ? (float)$paq_sc['sobrecosto'] : null;
+			if ($viejo_sc_p === $nuevo_sc_p || ($viejo_sc_p !== null && $nuevo_sc_p !== null && abs($viejo_sc_p - $nuevo_sc_p) < 0.005)) continue;
+			$upd_paq_sc->execute([$nuevo_sc_p, (int)$paq_sc['id']]);
+			registrar_historial($bdd, $_POST["id_colegio"], $id_usuario_h, 'Adopciones', 'Sobrecosto del paquete - ' . $paq_sc['paquete'],
+				$viejo_sc_p === null ? '' : (string)$viejo_sc_p, $nuevo_sc_p === null ? '' : (string)$nuevo_sc_p);
+		}
+	}
+
 	if ($tipo_adop_enviado && $tipo_adop !== $tipo_adop_antes) {
 		registrar_historial($bdd, $_POST["id_colegio"], $id_usuario_h, 'Adopciones', 'Tipo de adopción',
 			tipo_adop_nombre($bdd, $tipo_adop_antes), tipo_adop_nombre($bdd, $tipo_adop));
@@ -808,22 +832,38 @@
 
 	// Con estos canales el precio venta padre es obligatorio en los títulos adoptados (la pantalla no deja enviar sin él;
 	// si igual llega vacío, se guarda lo demás y se avisa cuáles faltan).
+	// Misma condición que el sobrecosto por libro según el Tipo de adopción (2026-12-01): con "Paquetes" no se pide por
+	// libro (el precio del paquete es su precio redondeado, ya obligatorio); con "Ambos" solo en los "Libro suelto".
+	$modo_pp_libro = tipo_adop_sobrecosto_libro(tipo_adop_guardado($bdd, $_POST["id_colegio"], $_POST["periodo"]));
 	$sin_pp = [];
-	if ($con_sobrecosto) {
+	if ($con_sobrecosto && $modo_pp_libro !== 'ninguno') {
 		$st_pp = $bdd->prepare("SELECT l.libro FROM presupuestos p JOIN libros l ON l.id = p.id_libro
-		                        WHERE p.id_colegio = ? AND p.id_periodo = ? AND p.definido = 1 AND COALESCE(p.precio_venta_final, 0) <= 0 ORDER BY l.libro");
+		                        WHERE p.id_colegio = ? AND p.id_periodo = ? AND p.definido = 1 AND COALESCE(p.precio_venta_final, 0) <= 0"
+		                        . ($modo_pp_libro === 'sueltos' ? " AND p.venta_suelta = 1" : "") . " ORDER BY l.libro");
 		$st_pp->execute([(int)$_POST["id_colegio"], (int)$_POST["periodo"]]);
 		$sin_pp = $st_pp->fetchAll(PDO::FETCH_COLUMN);
 	}
 	{
 		// Sobrecosto por libro: obligatorio solo con "Venta directa - Eureka"; 0 cuenta como digitado (2026-11-13).
-		$st_sc_falta = $bdd->prepare("SELECT l.libro FROM presupuestos p JOIN libros l ON l.id = p.id_libro
-		                              WHERE p.id_colegio = ? AND p.id_periodo = ? AND p.definido = 1 AND p.sobrecosto IS NULL ORDER BY l.libro");
-		$st_sc_falta->execute([(int)$_POST["id_colegio"], (int)$_POST["periodo"]]);
-		$sin_sc = $con_sobrecosto ? $st_sc_falta->fetchAll(PDO::FETCH_COLUMN) : [];
+		// Según el Tipo de adopción (2026-12-01): con "Paquetes" no se pide por libro (va por paquete); con "Ambos" solo
+		// en los títulos marcados como "Libro suelto"; con "Libros sueltos" en todos los adoptados.
+		$tipo_adop_final = tipo_adop_guardado($bdd, $_POST["id_colegio"], $_POST["periodo"]);
+		$modo_sc_libro = tipo_adop_sobrecosto_libro($tipo_adop_final);
+		$sin_sc = [];
+		if ($con_sobrecosto && $modo_sc_libro !== 'ninguno') {
+			$st_sc_falta = $bdd->prepare("SELECT l.libro FROM presupuestos p JOIN libros l ON l.id = p.id_libro
+			                              WHERE p.id_colegio = ? AND p.id_periodo = ? AND p.definido = 1 AND p.sobrecosto IS NULL"
+			                              . ($modo_sc_libro === 'sueltos' ? " AND p.venta_suelta = 1" : "") . " ORDER BY l.libro");
+			$st_sc_falta->execute([(int)$_POST["id_colegio"], (int)$_POST["periodo"]]);
+			$sin_sc = $st_sc_falta->fetchAll(PDO::FETCH_COLUMN);
+		}
+		// Sobrecosto por paquete: obligatorio con "Venta directa - Eureka" y Tipo de adopción "Paquetes" o "Ambos".
+		$sin_sc_paq = ($con_sobrecosto && puede_usar_tipo_adopcion() && in_array($tipo_adop_final, [2, 3], true))
+			? paquetes_sin_sobrecosto($bdd, $_POST["id_colegio"], $_POST["periodo"]) : [];
 		$faltas = [];
 		if ($sin_pp) $faltas[] = 'falta el precio venta padre en: '.implode(', ', $sin_pp);
 		if ($sin_sc) $faltas[] = 'falta el sobrecosto por libro en: '.implode(', ', $sin_sc);
+		if ($sin_sc_paq) $faltas[] = 'falta el sobrecosto por paquete en: '.implode(', ', $sin_sc_paq);
 		// Con Tipo de adopción "Paquetes" o "Ambos" el precio redondeado de cada paquete es obligatorio (2026-11-24).
 		if (puede_usar_tipo_adopcion() && tipo_adop_precio_obligatorio(tipo_adop_guardado($bdd, $_POST["id_colegio"], $_POST["periodo"]))) {
 			$sin_red = paquetes_sin_precio_redondeado($bdd, $_POST["id_colegio"], $_POST["periodo"]);

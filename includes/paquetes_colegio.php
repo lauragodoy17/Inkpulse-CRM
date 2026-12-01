@@ -105,6 +105,25 @@ function tipo_adop_precio_obligatorio($tipo_adop) {
 	return in_array((int)$tipo_adop, [2, 3], true);
 }
 
+/** Nombres de los paquetes del colegio+periodo sin sobrecosto por paquete (0 cuenta como digitado). */
+function paquetes_sin_sobrecosto(PDO $bdd, $id_colegio, $id_periodo) {
+	$st = $bdd->prepare("SELECT paquete FROM paquetes_colegio WHERE id_colegio = ? AND id_periodo = ? AND sobrecosto IS NULL ORDER BY id_grado, numero");
+	$st->execute([(int)$id_colegio, (int)$id_periodo]);
+	return $st->fetchAll(PDO::FETCH_COLUMN);
+}
+
+/**
+ * ¿Qué títulos llevan "Sobrecosto por libro" según el Tipo de adopción? (2026-12-01)
+ * 'todos' = Libros sueltos o sin tipo (como siempre); 'ninguno' = Paquetes (el sobrecosto va por paquete);
+ * 'sueltos' = Ambos (solo los marcados como "Libro suelto"; los que solo van en paquete no lo piden).
+ */
+function tipo_adop_sobrecosto_libro($tipo_adop) {
+	$tipo_adop = (int)$tipo_adop;
+	if ($tipo_adop === 2) return 'ninguno';
+	if ($tipo_adop === 3) return 'sueltos';
+	return 'todos';
+}
+
 /** Nombres de los paquetes del colegio+periodo sin precio redondeado. */
 function paquetes_sin_precio_redondeado(PDO $bdd, $id_colegio, $id_periodo) {
 	$st = $bdd->prepare("SELECT paquete FROM paquetes_colegio WHERE id_colegio = ? AND id_periodo = ? AND precio_redondeado IS NULL ORDER BY id_grado, numero");
@@ -206,6 +225,13 @@ function crear_tablas_paquetes(PDO $bdd) {
 	// usuaria 2026-10-20): `numero` = 1 o 2, y la clave única pasa a incluirlo. Los paquetes
 	// que ya existían quedan como paquete 1.
 	try { $bdd->exec("ALTER TABLE paquetes_colegio ADD COLUMN numero TINYINT NOT NULL DEFAULT 1 AFTER precio_final"); } catch (Exception $e) {}
+	// Sobrecosto por paquete (2026-12-01, la usuaria): con Tipo de adopción "Paquetes" o "Ambos" el sobrecosto de los libros
+	// que van en paquete se digita una sola vez por paquete (no por libro). Con "Ambos", los libros marcados como
+	// "Libro suelto" siguen llevando su sobrecosto por libro (presupuestos.sobrecosto). recalcular_paquetes_colegio()
+	// no toca esta columna, así que se conserva entre guardados mientras el paquete (grado + número) exista.
+	if (!$bdd->query("SHOW COLUMNS FROM paquetes_colegio LIKE 'sobrecosto'")->fetch()) {
+		try { $bdd->exec("ALTER TABLE paquetes_colegio ADD COLUMN sobrecosto DECIMAL(12,2) NULL DEFAULT NULL"); } catch (Exception $e) {}
+	}
 	if ($bdd->query("SHOW INDEX FROM paquetes_colegio WHERE Key_name = 'uniq_colegio_periodo_grado'")->fetch()) {
 		$bdd->exec("ALTER TABLE paquetes_colegio DROP INDEX uniq_colegio_periodo_grado,
 		            ADD UNIQUE KEY uniq_colegio_periodo_grado_num (id_colegio, id_periodo, id_grado, numero)");
@@ -435,7 +461,7 @@ function _armar_lista_paquetes(PDO $bdd, $id_colegio, $id_periodo, array $grupos
 
 	// Paquete ya guardado para ese grado y número (si existe), para no perder su id ni su
 	// precio_redondeado ni en el recálculo real ni en la previsualización.
-	$req_ex = $bdd->prepare("SELECT id, id_grado, numero, precio_neto_sumado, precio_redondeado FROM paquetes_colegio WHERE id_colegio=? AND id_periodo=?");
+	$req_ex = $bdd->prepare("SELECT id, id_grado, numero, precio_neto_sumado, precio_redondeado, sobrecosto FROM paquetes_colegio WHERE id_colegio=? AND id_periodo=?");
 	$req_ex->execute([$id_colegio, $id_periodo]);
 	$existentes = [];
 	foreach ($req_ex->fetchAll(PDO::FETCH_ASSOC) as $e) $existentes[sprintf('%03d-%d', $e['id_grado'], $e['numero'])] = $e;
@@ -467,6 +493,8 @@ function _armar_lista_paquetes(PDO $bdd, $id_colegio, $id_periodo, array $grupos
 			'suma_guardada'      => $existente ? round((float)$existente['precio_neto_sumado'], 2) : null,
 			'precio_redondeado'  => $precio_redondeado !== null ? (float)$precio_redondeado : null,
 			'precio_final'       => $precio_final,
+			// Sobrecosto por paquete ya guardado (null = sin digitar o paquete nuevo).
+			'sobrecosto'         => ($existente && $existente['sobrecosto'] !== null) ? (float)$existente['sobrecosto'] : null,
 			// Piso del precio redondeado (aplica con Tipo de adopción "Paquetes" y "Ambos",
 			// ver precio_minimo_paquete()); se calcula sobre la sumatoria YA GUARDADA,
 			// que es contra la que valida ajax/guardar_precio_paquete.php.

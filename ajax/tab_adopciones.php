@@ -334,7 +334,9 @@
   #dataTables-adop thead th.sorting_desc { background-image: none !important; padding-right: 8px !important; }
 
   /* Sobrecosto por libro: oculto si la adopción no tiene canal con sobrecosto */
-  #dataTables-adop.sin-sobrecosto .col-sc { display: none; }
+  #dataTables-adop.sin-sobrecosto .col-sc, #dataTables-adop.sin-sobrecosto .col-pp { display: none; }
+  /* Con Tipo de adopción "Ambos": títulos que solo van en paquete (su sobrecosto se digita en el paquete) */
+  input.sc-libro-inp.sc-no-aplica, input.precio-padre-inp.sc-no-aplica { background: #f1f5f9; color: #94a3b8; cursor: not-allowed; }
 
   /* Precio venta padre más ancho */
   input.precio-padre-inp, input.sc-libro-inp {
@@ -1024,7 +1026,7 @@ JS;
                     <th>Descuento</th>
                     <th>Precio neto</th>
                     <th>Venta potencial</th>
-                    <th>Precio venta padre</th>
+                    <th class='col-pp'>Precio venta padre</th>
                     <th class='col-sc'>Sobrecosto por libro</th>
                     <th>Adopción <input type='checkbox' id='seleccionar_pre'></th>
                     <th>Unidades venta real</th>
@@ -1174,7 +1176,7 @@ JS;
 
                                     }
 
-                                    echo "<td><span class='precio-padre-wrap'><span class='pp-signo'>$</span><input type='text' class='precio-padre-inp' name='precio_padre[]' id='precio_padre".$libro2["id"]."' value='".$presup["precio_venta_final"]."'></span></td>";
+                                    echo "<td class='col-pp'><span class='precio-padre-wrap'><span class='pp-signo'>$</span><input type='text' class='precio-padre-inp' name='precio_padre[]' id='precio_padre".$libro2["id"]."' value='".$presup["precio_venta_final"]."'></span></td>";
                                     echo $celda_sc_libro('sc_libro', $libro2["id"], $presup["sobrecosto"] ?? null);
                                         
                                     if ($presup["tasa_compra"] !=0.00 || $presup["tasa_compra_d"] !=0.00) {
@@ -1546,7 +1548,7 @@ JS;
                                         }
 
 
-                                          echo "<td><span class='precio-padre-wrap'><span class='pp-signo'>$</span><input type='text' class='precio-padre-inp' name='precio_padre[]' id='precio_padre".$libro_p["id"]."' value='".$presup["precio_venta_final"]."'></span></td>";
+                                          echo "<td class='col-pp'><span class='precio-padre-wrap'><span class='pp-signo'>$</span><input type='text' class='precio-padre-inp' name='precio_padre[]' id='precio_padre".$libro_p["id"]."' value='".$presup["precio_venta_final"]."'></span></td>";
                                           echo $celda_sc_libro($libro_p["id_grado"] == 17 ? 'sc_area' : 'sc_libro', $libro_p["id"], $presup["sobrecosto"] ?? null);
 
                                           if ($presup["tasa_compra"] !=0.00 || $presup["tasa_compra_d"] !=0.00) {
@@ -1888,7 +1890,7 @@ JS;
                                 <td>Total</td>
                                 <td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>
                                 <td id='total_vp_d'></td>
-                                <td></td><td class='col-sc'></td><td></td><td></td>
+                                <td class='col-pp'></td><td class='col-sc'></td><td></td><td></td>
                                 <td id='total_vr'></td>
                               </tr>
                               </tfoot>
@@ -2010,7 +2012,7 @@ JS;
                                 var $tr = $(this).closest("tr");
                                 var nombre = $.trim($tr.find("td").first().text());
                                 var $pp = $tr.find("input.precio-padre-inp").first();
-                                if (conVd && $pp.length && vacio($pp)) { faltanPp.push(nombre); $pp.css("border-color", "#dc2626"); }
+                                if (conVd && $pp.length && !$pp.prop("disabled") && vacio($pp)) { faltanPp.push(nombre); $pp.css("border-color", "#dc2626"); }
                                 var $sc = $tr.find("input.sc-libro-inp").first();
                                 if (conVd && $sc.length && !$sc.prop("disabled") && vacioSc($sc)) { faltanSc.push(nombre); $sc.css("border-color", "#dc2626"); }
                               });
@@ -2587,6 +2589,7 @@ JS;
                         <?php endif; ?>
                         <div id="resultado-preview-paquete" style="margin-top:14px;"></div>
                         <input type="hidden" name="precios_paquete" id="precios_paquete" form="form_definicion" value="{}">
+                        <input type="hidden" name="sobrecostos_paquete" id="sobrecostos_paquete" form="form_definicion" value="{}">
                         <?php if ($show_guardar): ?>
                         <button type="submit" form="form_definicion" class="btn btn-success btn-sm miBoton" style="margin-top:14px;">
                           <i class="bi bi-floppy"></i> Guardar cambios
@@ -2603,6 +2606,36 @@ JS;
                         // Precio redondeado escrito en la previsualización para paquetes que aún no están
                         // guardados: clave "grado-número" => valor; viaja en #precios_paquete al guardar.
                         var preciosPendientes = {};
+                        // Sobrecosto por paquete (2026-12-01): con "Paquetes" o "Ambos" el sobrecosto de los libros que van en
+                        // paquete se digita una vez por paquete. Clave "grado-número" => valor; viaja en #sobrecostos_paquete
+                        // y se guarda con "Guardar cambios" (también para paquetes ya guardados). 0 es válido.
+                        var sobrecostosPaquete = {};
+                        function scPaqueteValor(p) {
+                          var clave = p.id_grado + '-' + p.numero;
+                          if (sobrecostosPaquete[clave] !== undefined) return sobrecostosPaquete[clave];
+                          return (p.sobrecosto !== null && p.sobrecosto !== undefined) ? String(Number(p.sobrecosto)) : '';
+                        }
+                        function celdaSobrecostoPaquete(p) {
+                          var v = scPaqueteValor(p);
+                          if (adopCerrada) return v !== '' ? formatCopPaquete(v) : '<span class="text-muted">Sin definir</span>';
+                          var oblig = (typeof canalLlevaSobrecosto === 'function' && canalLlevaSobrecosto());
+                          return '<span class="precio-padre-wrap"><span class="pp-signo">$</span>' +
+                            '<input type="text" class="precio-padre-inp sc-paquete-inp" data-clave="' + p.id_grado + '-' + p.numero + '" ' +
+                            'data-paquete="' + escHtmlPaquete(p.paquete) + '" value="' + escHtmlPaquete(v) + '" placeholder="' + (oblig ? 'Obligatorio' : 'Opcional') + '"></span>' +
+                            '<div class="text-muted" style="font-size:.72rem;">Se guarda con "Guardar cambios"</div>';
+                        }
+                        $(document).on('change', '.sc-paquete-inp', function () {
+                          var input = $(this);
+                          var valor = leerPrecioPaquete(input.val());
+                          if (valor !== '' && !(Number(valor) >= 0)) {
+                            avisoPaquete('Escribe un sobrecosto válido para el paquete (puede ser 0).');
+                            input.val(sobrecostosPaquete[input.data('clave')] || '');
+                            return;
+                          }
+                          input.val(valor).css('border-color', '');
+                          sobrecostosPaquete[String(input.data('clave'))] = valor;
+                          $('#sobrecostos_paquete').val(JSON.stringify(sobrecostosPaquete));
+                        });
 
                         $('#tipo_adop').on('change', function(){
                           var val = $(this).val();
@@ -2671,7 +2704,7 @@ JS;
                             return;
                           }
                           var html = '<div class="table-responsive"><table class="table table-sm" style="font-size:.84rem;">' +
-                            '<thead><tr><th>Paquete</th><th>Código</th><th>Títulos incluidos</th><th>Precio neto (sumatoria)</th><th>Precio redondeado</th><th>Precio de venta</th></tr></thead><tbody>';
+                            '<thead><tr><th>Paquete</th><th>Código</th><th>Títulos incluidos</th><th>Precio neto (sumatoria)</th><th>Precio redondeado</th><th>Precio de venta</th><th>Sobrecosto por paquete</th></tr></thead><tbody>';
                           // Con Tipo de adopción "Paquetes": ISBN por libro, piso del precio y ficha técnica.
                           var modoPaquetes = $('#tipo_adop').val() == '2';
                           var precioConPiso = tipoAdopGuardado === 2 || tipoAdopGuardado === 3; // Paquetes o Ambos
@@ -2738,6 +2771,7 @@ JS;
                               '<td>' + formatCopPaquete(p.precio_neto_sumado) + '</td>' +
                               '<td>' + redondeado + '</td>' +
                               '<td class="venta" id="precio-final-paq' + idFinal + '">' + formatCopPaquete(p.precio_final) + '</td>' +
+                              '<td>' + celdaSobrecostoPaquete(p) + '</td>' +
                               '</tr>';
                           });
                           html += '</tbody></table></div><p class="text-muted" style="font-size:.78rem;"><i class="bi bi-info-circle"></i> Vista previa con la selección actual. Usa "Guardar cambios" para que quede guardada.</p>';
@@ -2907,7 +2941,8 @@ JS;
                           }).done(function (resp) {
                             botones.prop('disabled', false);
                             if (!resp || !resp.ok) { avisoPaquete('No se pudieron revisar los precios de los paquetes. Intenta de nuevo.'); return; }
-                            var faltan = [];
+                            var faltan = [], faltanSc = [];
+                            var conVdPaq = typeof canalLlevaSobrecosto === 'function' && canalLlevaSobrecosto();
                             (resp.paquetes || []).forEach(function (p) {
                               var tiene;
                               if (paqSumaCambio(p)) {
@@ -2923,8 +2958,10 @@ JS;
                                 tiene = pend !== undefined && pend !== '';
                               }
                               if (!tiene) faltan.push(p.paquete);
+                              // Sobrecosto por paquete: obligatorio con "Venta directa - Eureka" (0 es válido; 2026-12-01).
+                              if (conVdPaq && scPaqueteValor(p) === '') faltanSc.push(p.paquete);
                             });
-                            if (!faltan.length) {
+                            if (!faltan.length && !faltanSc.length) {
                               precioPaqValidado = true;
                               form.trigger('submit');
                               return;
@@ -2932,10 +2969,16 @@ JS;
                             renderPreviewPaquetes(resp.paquetes);
                             $('#panel-previsualizar-paquete').show();
                             $('#resultado-preview-paquete .precio-paquete-inp, #resultado-preview-paquete .precio-paquete-pend').each(function () {
-                              if ($.trim($(this).val()) === '') $(this).css('border-color', '#dc2626').attr('placeholder', 'Obligatorio');
+                              if (faltan.length && $.trim($(this).val()) === '') $(this).css('border-color', '#dc2626').attr('placeholder', 'Obligatorio');
                             });
-                            avisoPaquete('Falta el precio redondeado en: ' + faltan.join(', ') + '. Con Tipo de adopción "Paquetes" o "Ambos" es obligatorio.');
-                            var $primero = $('#resultado-preview-paquete input[placeholder="Obligatorio"]').first();
+                            $('#resultado-preview-paquete .sc-paquete-inp').each(function () {
+                              if (faltanSc.length && $.trim($(this).val()) === '') $(this).css('border-color', '#dc2626').attr('placeholder', 'Obligatorio');
+                            });
+                            var msgs = [];
+                            if (faltan.length) msgs.push('Falta el precio redondeado en: ' + faltan.join(', ') + '. Con Tipo de adopción "Paquetes" o "Ambos" es obligatorio.');
+                            if (faltanSc.length) msgs.push('Falta el sobrecosto por paquete (puede ser 0) en: ' + faltanSc.join(', ') + '.');
+                            avisoPaquete(msgs.join(' '));
+                            var $primero = $('#resultado-preview-paquete input').filter(function () { return this.style.borderColor; }).first();
                             if ($primero.length) { $primero[0].scrollIntoView({ block: 'center' }); $primero.trigger('focus'); }
                           }).fail(function () {
                             botones.prop('disabled', false);
@@ -2956,6 +2999,61 @@ JS;
 </div>
 <script>var librosYaEnAdop = <?= json_encode($ids_exist_adop) ?>;</script>
 <script>var adopCerrada = <?= $adop_cerrada ? 'true' : 'false' ?>;</script>
+<?php
+  // Sobrecosto por libro según el Tipo de adopción (2026-12-01, la usuaria):
+  //  - Libros sueltos (1) o sin tipo: en todos los títulos adoptados, como siempre.
+  //  - Paquetes (2): la columna se oculta; el sobrecosto se digita por paquete en "Previsualizar paquetes".
+  //  - Ambos (3): solo en los títulos marcados como "Libro suelto"; los que solo van en paquete no lo piden
+  //    (su sobrecosto va en el paquete). Un título que está en el paquete y también suelto sí lo pide.
+  // Los campos que no aplican quedan deshabilitados: no se envían ni se validan, y conservan lo que tenían guardado.
+  $tipo_adop_sc = (isset($count) && $count > 0 && isset($recursos["tipo_adop"])) ? (int)$recursos["tipo_adop"] : 0;
+  $st_sue_sc = $bdd->prepare("SELECT id FROM presupuestos WHERE id_colegio = ? AND id_periodo = ? AND definido = 1 AND venta_suelta = 1");
+  $st_sue_sc->execute([(int)$_GET["colegio"], (int)$gp_periodo["id"]]);
+  $sueltos_sc = array_map('intval', $st_sue_sc->fetchAll(PDO::FETCH_COLUMN));
+?>
+<script>
+  (function () {
+    var tipoGuardadoSc = <?= $tipo_adop_sc ?>;
+    var sueltosGuardadosSc = <?= json_encode($sueltos_sc) ?>;
+    function tipoActualSc() {
+      var $t = $('#tipo_adop');
+      return $t.length ? (parseInt($t.val(), 10) || 0) : tipoGuardadoSc;
+    }
+    // ¿El título (id de presupuesto) se vende suelto? Con la tabla "Libros para paquete y venta suelta" en pantalla
+    // manda lo marcado ahí (aún sin guardar); si no está, lo guardado.
+    function esSueltoSc(idp) {
+      var $chk = $('#panel-seleccion-paquete .amb-chk[data-col="sue"][value="' + idp + '"]');
+      if ($chk.length) return $chk.prop('checked');
+      return sueltosGuardadosSc.indexOf(parseInt(idp, 10)) !== -1;
+    }
+    window.aplicarSobrecostoPorTipo = function () {
+      var tipo = tipoActualSc();
+      $('#dataTables-adop').toggleClass('sin-sobrecosto', tipo === 2);
+      $('#dataTables-adop tbody tr').each(function () {
+        // Misma condición para el precio venta padre (2026-12-01): el precio del paquete es su "Precio de venta"
+        // (precio redondeado, en "Previsualizar paquetes"); el precio venta padre por libro solo aplica a los sueltos.
+        var $sc = $(this).find('input.sc-libro-inp');
+        var $pp = $(this).find('input.precio-padre-inp');
+        if (!$sc.length && !$pp.length) return;
+        var idp = $(this).find('input.definir').first().data('id-presupuesto');
+        var aplica = tipo === 2 ? false : (tipo === 3 ? (!!idp && esSueltoSc(idp)) : true);
+        var nota = tipo === 2 ? 'Con Tipo de adopción "Paquetes" el sobrecosto y el precio van por paquete'
+          : 'Va en paquete: su sobrecosto y su precio se digitan en el paquete. Márcalo como "Libro suelto" (y guarda) para pedírselos por libro.';
+        $sc.add($pp).prop('disabled', adopCerrada || !aplica)
+           .toggleClass('sc-no-aplica', !aplica)
+           .attr('title', aplica ? '' : nota);
+        $sc.attr('placeholder', aplica ? '' : 'En paquete');
+        if (!aplica) $sc.add($pp).css('border-color', '');
+      });
+    };
+    $(function () {
+      aplicarSobrecostoPorTipo();
+      $('#tipo_adop').on('change', aplicarSobrecostoPorTipo);
+      $(document).on('change', '#panel-seleccion-paquete .amb-chk, #panel-seleccion-paquete .amb-todos, input.definir', aplicarSobrecostoPorTipo);
+      $(document).on('click', '#panel-seleccion-paquete .amb-toggle-p2', aplicarSobrecostoPorTipo);
+    });
+  })();
+</script>
 <?php if ($adop_cerrada): ?>
 <script>
   // Adopción cerrada: todo el formulario queda en solo lectura (el servidor también rechaza los guardados).
