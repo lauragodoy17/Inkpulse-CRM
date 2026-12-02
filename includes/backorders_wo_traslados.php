@@ -4,20 +4,23 @@
  * la usuaria 2026-11-27, después de que el tipo de documento TRASLADO ("SALIDA Y ENTRADA DE
  * ALMACEN", tipo_doc.tipo) quedó permitido para las OP de pedidos de venta (includes/tipos_doc_op.php).
  *
- * Un SA cuenta como despachado SOLO si es el documento de una OP Atendida de tipo TRASLADO. No se
- * verifica por el concepto como las REM/FV: World Office tiene cientos de SA internos (traslados de
- * General a Muestras, armado de paquetes, entradas de producto terminado) que también traen
- * "OP ...; PED ..." en el concepto y no son despachos al cliente — el armado de paquetes, además,
- * mezcla en el mismo documento los paquetes que entran y los libros que salen.
+ * Qué SA cuenta como despachado (la usuaria, 2026-12-02): SOLO los de prefijo 27 cuyo tercero NO es
+ * Eureka. World Office tiene cientos de SA internos que también traen "OP ...; PED ..." en el
+ * concepto y no son despachos al cliente: armado/desarme de paquetes y entradas de producto
+ * terminado (prefijos T27, T-26) y, con el mismo prefijo 27, traslados entre bodegas a nombre de
+ * Eureka (General a Muestras, Muestras General a General). Caso real: OP 6731 / PED 2140 tiene el
+ * SA 27-7 (Muestras General a General, tercero Eureka) y el SA 27-8 (Engativá a Ciudad Montes,
+ * tercero cliente) con los mismos libros; solo cuenta el 27-8 — sumar los dos los contaba doble.
  *
- * Cómo se liga un SA a su OP TRASLADO:
+ * Cómo se liga un SA a su OP (cualquier estado salvo Anulada: la OP 6731 sigue Pendiente con su SA
+ * ya hecho; y de cualquier tipo de documento, siempre que sea de un pedido de venta):
  *  1. El concepto del SA trae "OP <año>-<id de esa OP>".
- *  2. O el "Núm. de documento" de la OP es el del SA con su prefijo ("T27 1", "T-26 870").
- *  3. O el "Núm. de documento" es solo el número y en World Office un solo SA tiene ese número.
+ *  2. O el "Núm. de documento" de la OP es el del SA con su prefijo ("27 8").
+ *  3. O el "Núm. de documento" es solo el número y un solo SA de los que cuentan tiene ese número.
  * Los números de SA se repiten entre prefijos, así que se guardan como "PREFIJO NUMERO"
  * (backorders_sa_numero()) en backorder_wo_docs / backorder_wo_renglones, igual que una REM/FV.
- * La relación OP → SA queda en backorder_wo_sa_op y calcular_lineas_backorder() la usa para traducir
- * el n_doc de la OP.
+ * La relación OP → SA queda en backorder_wo_sa_op y calcular_lineas_backorder() la usa para sumar
+ * el SA al pedido de la OP.
  */
 require_once __DIR__ . '/prueba_post2.php';
 require_once __DIR__ . '/api_wo_cliente.php';
@@ -25,6 +28,10 @@ require_once __DIR__ . '/backorders_wo_anulados.php';
 require_once __DIR__ . '/backorders_wo_devoluciones.php'; // backorders_devol_extraer_op()
 
 const BACKORDERS_SA_MAX_RENGLONES = 120;
+// Prefijo de los SA que son despacho a un cliente y tercero de World Office que es la propia Eureka
+// (EUREKA CONTENIDOS EDUCATIVOS SAS, NIT 900677076): sus SA son traslados internos.
+const BACKORDERS_SA_PREFIJO = '27';
+const BACKORDERS_SA_TERCERO_EUREKA = 1;
 
 function backorders_sa_crear_tablas($bdd) {
     static $listo = false;
@@ -56,20 +63,11 @@ function backorders_sa_numero_op($nDoc) {
     return backorders_sa_numero($m[1], $m[2]);
 }
 
-/** ids de tipo_doc que son traslado (SA). */
-function backorders_sa_ids_tipo_doc($bdd) {
-    return array_keys(array_filter(resolver_tipo_doc_ids_backorders_datos($bdd), fn($t) => $t === 'SA'));
-}
-
-/** id_op => [numero canónico, ...] de los SA ya ligados (para calcular_lineas_backorder()). */
-function backorders_sa_por_op($bdd) {
-    $mapa = [];
-    try {
-        foreach ($bdd->query("SELECT id_op, numero FROM backorder_wo_sa_op")->fetchAll(PDO::FETCH_ASSOC) as $r) {
-            $mapa[(int)$r['id_op']][] = $r['numero'];
-        }
-    } catch (Exception $e) {} // la tabla la crea el primer sync
-    return $mapa;
+/** ¿Este SA del listado de World Office cuenta como despacho? Prefijo 27 y tercero distinto de Eureka. */
+function backorders_sa_cuenta(array $row, $prefijo) {
+    if (trim($prefijo) !== BACKORDERS_SA_PREFIJO) return false;
+    if (isset($row['idTerceroExterno'])) return (int)$row['idTerceroExterno'] !== BACKORDERS_SA_TERCERO_EUREKA;
+    return stripos((string)($row['terceroExterno'] ?? ''), 'EUREKA CONTENIDOS') === false;
 }
 
 /**
@@ -82,15 +80,12 @@ function backorders_sync_traslados($bdd) {
     $resumen = ['documentos' => 0, 'nuevos' => 0, 'modificados' => 0, 'anulados' => 0, 'eliminados' => 0,
                 'verificados' => 0, 'sinVerificar' => 0, 'errores' => 0, 'faltan' => 0];
 
-    // OPs Atendidas de tipo TRASLADO (directas o agrupadas: el n_doc es de la OP).
-    $idsTipo = backorders_sa_ids_tipo_doc($bdd);
-    $ops = []; // id_op => numero canónico escrito (puede ser '')
-    if ($idsTipo) {
-        $ph = implode(',', array_fill(0, count($idsTipo), '?'));
-        $stmt = $bdd->prepare("SELECT id, n_doc FROM ordenes_pedidos WHERE estado = 2 AND tipo_doc IN ($ph)");
-        $stmt->execute($idsTipo); // las de antes de la migración las excluye calcular_lineas_backorder()
-        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) $ops[(int)$r['id']] = backorders_sa_numero_op($r['n_doc']);
-    }
+    // OPs no anuladas de pedidos de venta (directas o agrupadas), en cualquier estado y de cualquier tipo.
+    $ops = []; // id_op => numero canónico escrito en la OP (puede ser '')
+    $stmt = $bdd->query("SELECT o.id, o.n_doc FROM ordenes_pedidos o
+                          WHERE o.estado != 4
+                            AND (o.id_pedido > 0 OR EXISTS (SELECT 1 FROM op_pedidos_agrupados a WHERE a.op = o.id))");
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) $ops[(int)$r['id']] = backorders_sa_numero_op($r['n_doc']);
 
     // ── Listado completo de SA en World Office (sin filtro de moneda: un traslado no tiene) ──
     $filtros = [crear_filtro_api('documentoTipo.codigoDocumento', 'SA', 0, 0)];
@@ -118,6 +113,7 @@ function backorders_sync_traslados($bdd) {
         if (empty($row['id'])) continue;
         $prefijo = $row['prefijo']['nombre'] ?? ($row['prefijo'] ?? '');
         $prefijo = is_array($prefijo) ? '' : (string)$prefijo;
+        if (!backorders_sa_cuenta($row, $prefijo)) continue; // traslado interno, armado de paquetes, etc.
         $idWo = (int)$row['id'];
         $doc = [
             'id_wo' => $idWo,
@@ -148,8 +144,11 @@ function backorders_sync_traslados($bdd) {
             $ligados[$idOp][$porNumeroSolo[$num][0]] = true;
         }
     }
-    $resumen['verificados'] = count($ligados);
-    $resumen['sinVerificar'] = count($ops) - count($ligados);
+    // verificados = SA ligados a una OP de pedido; sinVerificar = SA que cuentan pero no se ligaron a ninguna.
+    $saLigados = [];
+    foreach ($ligados as $idsWo) $saLigados += $idsWo;
+    $resumen['verificados'] = count($saLigados);
+    $resumen['sinVerificar'] = count($lista) - count($saLigados);
 
     $bdd->beginTransaction();
     $bdd->exec("DELETE FROM backorder_wo_sa_op");

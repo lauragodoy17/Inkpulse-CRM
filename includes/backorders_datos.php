@@ -669,17 +669,12 @@ function calcular_lineas_backorder($bdd, $idPeriodo = null, $idUsuario = null, $
 
     // 2) OPs atendidas (estado=2) ligadas a esos pedidos, directas o agrupadas, de tipo REM/FV.
     $opsPorPedido = []; // id_pedido => [ ['op_id'=>, 'n_doc'=>, 'tipo_wo'=>, 'fecha'=>], ... ]
-    // OP TRASLADO: su n_doc se cambia por el (o los) SA que el sync le ligó en World Office, guardados
-    // como "PREFIJO NUMERO"; si aún no se ha ligado, queda con el número escrito (sale "sin sincronizar").
-    $saPorOp = backorders_sa_por_op($bdd);
-    $agregarOp = function ($idPedido, $row, $tipoWo) use (&$opsPorPedido, $saPorOp) {
-        $numeros = [trim($row['n_doc'])];
-        if ($tipoWo === 'SA') {
-            $numeros = $saPorOp[(int)$row['op_id']] ?? [backorders_sa_numero_op($row['n_doc']) ?: trim($row['n_doc'])];
-        }
-        foreach ($numeros as $n) {
-            $opsPorPedido[(int)$idPedido][] = ['op_id' => (int)$row['op_id'], 'n_doc' => $n, 'tipo_wo' => $tipoWo, 'fecha' => $row['fecha_entrega']];
-        }
+    // Los SA (OP TRASLADO) no se toman por el n_doc de la OP sino en el paso 2a, por lo que el sync ligó.
+    $agregarOp = function ($idPedido, $row, $tipoWo) use (&$opsPorPedido) {
+        if ($tipoWo === 'SA') return;
+        $opsPorPedido[(int)$idPedido][] = [
+            'op_id' => (int)$row['op_id'], 'n_doc' => trim($row['n_doc']), 'tipo_wo' => $tipoWo, 'fecha' => $row['fecha_entrega'],
+        ];
     };
     $stmtDirectas = $bdd->prepare("SELECT id_pedido, id AS op_id, n_doc, tipo_doc, fecha_entrega
                                     FROM ordenes_pedidos
@@ -700,6 +695,30 @@ function calcular_lineas_backorder($bdd, $idPeriodo = null, $idUsuario = null, $
         if (!$tipoWo) continue;
         $agregarOp($row['id_pedido'], $row, $tipoWo);
     }
+
+    // 2a) Salidas de almacén (SA prefijo 27, tercero cliente) que el sync ligó a una OP de estos pedidos,
+    //     directa o agrupada, en cualquier estado salvo Anulada — ver includes/backorders_wo_traslados.php.
+    //     La OP puede seguir Pendiente con el SA ya hecho (OP 6731 / PED 2140, 2026-12-02).
+    try {
+        $stmtSa = $bdd->prepare("SELECT o.id_pedido, s.id_op, s.numero, d.fecha
+                                  FROM backorder_wo_sa_op s
+                                  JOIN ordenes_pedidos o ON o.id = s.id_op
+                                  LEFT JOIN backorder_wo_docs d ON d.id_wo = s.id_wo AND d.tipo_documento = 'SA'
+                                  WHERE o.estado != 4 AND o.id_pedido IN ($phOps)
+                                 UNION ALL
+                                 SELECT a.id_pedido, s.id_op, s.numero, d.fecha
+                                  FROM backorder_wo_sa_op s
+                                  JOIN ordenes_pedidos o ON o.id = s.id_op
+                                  JOIN op_pedidos_agrupados a ON a.op = o.id
+                                  LEFT JOIN backorder_wo_docs d ON d.id_wo = s.id_wo AND d.tipo_documento = 'SA'
+                                  WHERE o.estado != 4 AND a.id_pedido IN ($phOps)");
+        $stmtSa->execute(array_merge($idsPedidoOps, $idsPedidoOps));
+        foreach ($stmtSa->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $opsPorPedido[(int)$row['id_pedido']][] = [
+                'op_id' => (int)$row['id_op'], 'n_doc' => $row['numero'], 'tipo_wo' => 'SA', 'fecha' => $row['fecha'],
+            ];
+        }
+    } catch (Exception $e) {} // backorder_wo_sa_op la crea el primer sync de SA
 
     // 2c) OPs asociadas a estos pedidos en el CRM (cualquier estado salvo Anulada), directas o
     //     agrupadas — se usan solo para mostrar el "# OP" del reporte, independiente de si esa OP ya
