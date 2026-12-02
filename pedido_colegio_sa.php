@@ -518,7 +518,7 @@ $ph_cant_aprob = $col_cant_aprob ? '' : ' d-print-none';
                 <td><?= htmlspecialchars($lb['materia']) ?></td>
                 <td><?= htmlspecialchars($lb['grado']) ?></td>
                 <td>$ <?= number_format($lb['precio'], 0, ',', '.') ?></td>
-                <td><?= number_format($lb['desc_val'], 0) ?> %</td>
+                <td><?= rtrim(rtrim(number_format($lb['desc_val'], 3, ',', '.'), '0'), ',') ?> %</td>
                 <td>$ <?= number_format($lb['precio_fact'], 0, ',', '.') ?></td>
                 <td style="text-align:center"><?= intval($lb['cantidad']) ?></td>
                 <td>$ <?= number_format($lb['v_venta'], 0, ',', '.') ?></td>
