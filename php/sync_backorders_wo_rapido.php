@@ -1,6 +1,6 @@
 <?php
 /**
- * /php/sync_backorders_wo_rapido.php?tipoDocumento=REM|FV|DEV
+ * /php/sync_backorders_wo_rapido.php?tipoDocumento=REM|FV|SA|DEV
  * "Actualizar desde World Office" de reporte_backorders.php — reemplaza a los dos botones
  * anteriores (php/sync_backorders_wo.php y php/sync_backorders_wo_catalogo.php, que recorrían el
  * listado de 20 en 20 desde el navegador y pedían el detalle de CADA documento uno por uno) —
@@ -22,6 +22,9 @@
  *     vuelve a llamar.
  *  5. Guardados que ya no salen en el listado → se consultan por id; solo si World Office responde
  *     NOT_FOUND se marcan eliminados (desaparecen del reporte).
+ *
+ * tipoDocumento=SA: salidas y entradas de almacén, solo las que son el documento de una OP de tipo
+ * TRASLADO — ver includes/backorders_wo_traslados.php.
  *
  * tipoDocumento=DEV: devoluciones de remisión (DREM) y notas crédito (NCV), que restan de lo
  * despachado — ver includes/backorders_wo_devoluciones.php. Es la última llamada: al terminar se
@@ -63,6 +66,15 @@ if (($_GET['tipoDocumento'] ?? '') === 'DEV') {
     // consecutivo (los ya asignados no cambian).
     $resumen['consecutivos'] = $resumen['faltan'] === 0 ? count(backorders_asignar_consecutivos_todos($bdd)) : 0;
     echo json_encode(['success' => true, 'tipoDocumento' => 'DEV', 'resumen' => $resumen, 'ms' => round((microtime(true) - $inicio) * 1000)]);
+    exit;
+}
+if (($_GET['tipoDocumento'] ?? '') === 'SA') {
+    $resumen = backorders_sync_traslados($bdd);
+    if (isset($resumen['error'])) {
+        echo json_encode(['success' => false, 'message' => $resumen['error']]);
+        exit;
+    }
+    echo json_encode(['success' => true, 'tipoDocumento' => 'SA', 'resumen' => $resumen, 'ms' => round((microtime(true) - $inicio) * 1000)]);
     exit;
 }
 $tipoDocumento = ($_GET['tipoDocumento'] ?? '') === 'FV' ? 'FV' : 'REM';

@@ -997,9 +997,10 @@ $es_admin = $tipo_sesion === 1;
   // ── Actualizar desde World Office: una llamada por tipo (php/sync_backorders_wo_rapido.php trae el
   // listado completo y solo descarga lo nuevo/modificado); si quedan documentos por traer
   // ("faltan"), se vuelve a llamar. Las tablas se recargan apenas termina cada tipo.
-  // DEV = devoluciones de remisión y notas crédito (restan de lo despachado).
-  var TIPOS = ['REM', 'FV', 'DEV'];
-  var NOMBRES = { REM: 'remisiones', FV: 'facturas', DEV: 'devoluciones y notas crédito' };
+  // SA = salidas y entradas de almacén de las OP de tipo TRASLADO (cuentan como despachado).
+  // DEV = devoluciones de remisión y notas crédito (restan de lo despachado). Va de último: asigna los consecutivos BK.
+  var TIPOS = ['REM', 'FV', 'SA', 'DEV'];
+  var NOMBRES = { REM: 'remisiones', FV: 'facturas', SA: 'salidas y entradas de almacén', DEV: 'devoluciones y notas crédito' };
   var btnIniciar = document.getElementById('btn-iniciar');
   var progreso = document.getElementById('bo-progreso');
   var progresoTxt = document.getElementById('bo-progreso-txt');

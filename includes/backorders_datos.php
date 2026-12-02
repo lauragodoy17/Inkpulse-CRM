@@ -45,6 +45,8 @@ require_once(__DIR__ . '/backorders_consecutivos.php');
 require_once(__DIR__ . '/backorders_wo_devoluciones.php');
 // Paquetes: el renglón de un paquete en la REM/FV se abre en sus libros.
 require_once(__DIR__ . '/backorders_paquetes.php');
+// Salidas y entradas de almacén (SA): el documento de las OP de tipo TRASLADO cuenta como despacho.
+require_once(__DIR__ . '/backorders_wo_traslados.php');
 
 /** "REM 123" / "FV 45", con "(anulada)" si World Office la anuló (las eliminadas ni se listan). */
 function etiqueta_doc_backorder(array $op) {
@@ -404,7 +406,7 @@ function porcentaje_cumplimiento_backorder($solicitada, $despachada) {
 
 function resolver_tipo_doc_ids_backorders_datos($bdd) {
     $rows = $bdd->query("SELECT id, descrip FROM tipo_doc")->fetchAll(PDO::FETCH_ASSOC);
-    $mapa = []; // id_tipo_doc => 'REM'|'FV'
+    $mapa = []; // id_tipo_doc => 'REM'|'FV'|'SA'
     foreach ($rows as $r) {
         $d = mb_strtoupper($r['descrip'], 'UTF-8');
         if (strpos($d, 'REMISION') !== false && strpos($d, 'VENTA') !== false
@@ -413,6 +415,9 @@ function resolver_tipo_doc_ids_backorders_datos($bdd) {
         } elseif (strpos($d, 'FACTURA') !== false && strpos($d, 'VENTA') !== false
             && strpos($d, 'CORTE') === false) {
             $mapa[(int)$r['id']] = 'FV';
+        } elseif (strpos($d, 'SALIDA') !== false && strpos($d, 'ALMACEN') !== false) {
+            // TRASLADO "SALIDA Y ENTRADA DE ALMACEN" = SA de World Office (ver includes/backorders_wo_traslados.php).
+            $mapa[(int)$r['id']] = 'SA';
         }
     }
     return $mapa;
@@ -664,6 +669,18 @@ function calcular_lineas_backorder($bdd, $idPeriodo = null, $idUsuario = null, $
 
     // 2) OPs atendidas (estado=2) ligadas a esos pedidos, directas o agrupadas, de tipo REM/FV.
     $opsPorPedido = []; // id_pedido => [ ['op_id'=>, 'n_doc'=>, 'tipo_wo'=>, 'fecha'=>], ... ]
+    // OP TRASLADO: su n_doc se cambia por el (o los) SA que el sync le ligó en World Office, guardados
+    // como "PREFIJO NUMERO"; si aún no se ha ligado, queda con el número escrito (sale "sin sincronizar").
+    $saPorOp = backorders_sa_por_op($bdd);
+    $agregarOp = function ($idPedido, $row, $tipoWo) use (&$opsPorPedido, $saPorOp) {
+        $numeros = [trim($row['n_doc'])];
+        if ($tipoWo === 'SA') {
+            $numeros = $saPorOp[(int)$row['op_id']] ?? [backorders_sa_numero_op($row['n_doc']) ?: trim($row['n_doc'])];
+        }
+        foreach ($numeros as $n) {
+            $opsPorPedido[(int)$idPedido][] = ['op_id' => (int)$row['op_id'], 'n_doc' => $n, 'tipo_wo' => $tipoWo, 'fecha' => $row['fecha_entrega']];
+        }
+    };
     $stmtDirectas = $bdd->prepare("SELECT id_pedido, id AS op_id, n_doc, tipo_doc, fecha_entrega
                                     FROM ordenes_pedidos
                                     WHERE estado = 2 AND n_doc IS NOT NULL AND n_doc != '' AND id_pedido IN ($phOps)");
@@ -671,9 +688,7 @@ function calcular_lineas_backorder($bdd, $idPeriodo = null, $idUsuario = null, $
     foreach ($stmtDirectas->fetchAll(PDO::FETCH_ASSOC) as $row) {
         $tipoWo = $mapaTipoDoc[(int)$row['tipo_doc']] ?? null;
         if (!$tipoWo) continue;
-        $opsPorPedido[(int)$row['id_pedido']][] = [
-            'op_id' => (int)$row['op_id'], 'n_doc' => trim($row['n_doc']), 'tipo_wo' => $tipoWo, 'fecha' => $row['fecha_entrega'],
-        ];
+        $agregarOp($row['id_pedido'], $row, $tipoWo);
     }
     $stmtAgrupadas = $bdd->prepare("SELECT a.id_pedido, o.id AS op_id, o.n_doc, o.tipo_doc, o.fecha_entrega
                                      FROM op_pedidos_agrupados a
@@ -683,9 +698,7 @@ function calcular_lineas_backorder($bdd, $idPeriodo = null, $idUsuario = null, $
     foreach ($stmtAgrupadas->fetchAll(PDO::FETCH_ASSOC) as $row) {
         $tipoWo = $mapaTipoDoc[(int)$row['tipo_doc']] ?? null;
         if (!$tipoWo) continue;
-        $opsPorPedido[(int)$row['id_pedido']][] = [
-            'op_id' => (int)$row['op_id'], 'n_doc' => trim($row['n_doc']), 'tipo_wo' => $tipoWo, 'fecha' => $row['fecha_entrega'],
-        ];
+        $agregarOp($row['id_pedido'], $row, $tipoWo);
     }
 
     // 2c) OPs asociadas a estos pedidos en el CRM (cualquier estado salvo Anulada), directas o
