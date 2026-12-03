@@ -378,8 +378,6 @@ function fvd_propuesta(PDO $bdd, array $claves) {
     }
     $detalle = dvd_detalle_varios($bdd, $claves);
     if (!$detalle['ok']) return $detalle;
-    if (!$detalle['incluidos']) return ['ok' => false, 'error' => 'Ninguno de los pedidos elegidos tiene títulos por legalizar.'];
-    $claves = $detalle['incluidos'];
 
     // Unidades por libro: a entregar (despachado WO o solicitado CRM) y solicitud (libros_pedidos).
     $inicial = [];
@@ -390,6 +388,16 @@ function fvd_propuesta(PDO $bdd, array $claves) {
     // arman paquetes con ellos ni se suma lo pedido en paquete en el CRM), igual que en la devolución (dvv_vd_paquetes_wo).
     require_once __DIR__ . '/devoluciones_ventas_datos.php'; // dvv_paquetes_por_codigo
     $paqPorCodigo = dvv_paquetes_por_codigo($bdd, $detalle['id_colegio'], $detalle['id_periodo']);
+    // Pedidos incluidos: los de dvd_detalle_varios (con algún libro del catálogo) y además los que solo trajeron paquetes
+    // en WO (2026-12-03: Colegio Salesiano Juan Del Rizzo remisionó solo productos de paquete, sin libros sueltos, y el
+    // formato no se generaba: "Ninguno de los pedidos elegidos tiene títulos por legalizar").
+    $incluidos = array_flip($detalle['incluidos']);
+    foreach ($detalle['titulos'] as $t) {
+        if ($t['id_libro'] || !isset($paqPorCodigo[dvv_codigo_norm($t['codigo'])])) continue;
+        foreach ($t['partes'] as $pa) if (!$pa['cerrado']) $incluidos[$pa['clave_pedido']] = true;
+    }
+    $claves = array_values(array_filter(array_column($detalle['pedidos'], 'clave'), fn($c) => isset($incluidos[$c]))); // por número, como antes
+    if (!$claves) return ['ok' => false, 'error' => 'Ninguno de los pedidos elegidos tiene títulos por legalizar.'];
     $paqIni = [];
     foreach ($detalle['titulos'] as $t) {
         $pWo = $t['id_libro'] ? null : ($paqPorCodigo[dvv_codigo_norm($t['codigo'])] ?? null);
