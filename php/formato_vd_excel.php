@@ -123,7 +123,7 @@ $pedidos = implode(', ', array_map(fn($c) => '#' . (int)substr($c, 1), array_fil
 $nv_ped = fvdn_pedidos($bdd, $f['id']);
 if ($nv_ped) $pedidos .= ' · Faltantes: ' . implode(', ', array_map(fn($p) => '#' . $p['id'] . ' (' . $p['estado_texto'] . ')', $nv_ped));
 $datos = [
-    ['Fecha venta', $f['fecha_venta'] ? date('d/m/Y', strtotime($f['fecha_venta'])) : '', 'Hora de venta', $horas],
+    ['Fecha venta', $f['fecha_venta'] ? fvd_fechas_texto($f) : '', 'Hora de venta', $horas],
     ['Responsable venta', $f['responsable'], 'Tel del responsable', $f['tel_responsable']],
     ['Responsable colegio', $f['contacto_colegio'], 'Tel contacto', $f['tel_contacto']],
     ['Dirección', $f['direccion'], 'Auxiliares', fvd_auxiliares_texto($f)],

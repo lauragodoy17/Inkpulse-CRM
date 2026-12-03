@@ -6,7 +6,8 @@
  *
  * El consecutivo es de la VENTA, no de los pedidos: el día de cada venta (o después, si la fecha ya pasó) se RESERVA un
  * formato vacío (formatos_vd.ids_pedidos = '', sin filas) con su número, la fecha y el horario de esa venta. Solo se
- * reserva si el colegio tiene al menos un pedido no anulado. Un colegio con varias ventas tiene un número por venta.
+ * reserva si el colegio tiene al menos un pedido no anulado. Un colegio tiene UN solo formato por período aunque tenga
+ * varias fechas de venta (2026-12-03, la usuaria; antes era un número por fecha: svd_unificar_reservados).
  * Los pedidos entran al formato al registrar la devolución: en Devolución de venta directa se elige a qué venta
  * corresponde (svd_ventas_para_devolucion) y sus pedidos llenan ese formato (svd_llenar_reservado). Sin cron: la reserva se
  * hace la primera vez que alguien abre este apartado o la lista de formatos (svd_asignar_pendientes).
@@ -194,6 +195,7 @@ function svd_asignar_pendientes(PDO $bdd, $idPeriodo) {
             $r = svd_reservar($bdd, $col['id_colegio'], $col['id_periodo'], $j);
             if ($r && empty($r['repetido'])) $creados[] = $r + ['colegio' => $col['colegio'], 'fecha' => $j['fecha']];
         }
+        if (count(array_filter($col['formatos'], fn($f) => $f['reservado'])) > 1) svd_unificar_reservados($bdd, $col['id_colegio'], $col['id_periodo']);
     }
     return $creados;
 }
@@ -213,6 +215,7 @@ function svd_asignar_colegio(PDO $bdd, $idColegio, $idPeriodo) {
     $st->execute([(int)$idColegio, (int)$idPeriodo]);
     $jor = $st->fetchAll(PDO::FETCH_ASSOC);
     $atendidas = adopcion_vd_atendidas($bdd, $jor);
+    svd_unificar_reservados($bdd, $idColegio, $idPeriodo);
     $hoy = date('Y-m-d');
     $creados = [];
     foreach ($jor as $j) {
@@ -230,6 +233,11 @@ function svd_asignar_colegio(PDO $bdd, $idColegio, $idPeriodo) {
  */
 function svd_reservar(PDO $bdd, $idColegio, $idPeriodo, array $jornada) {
     fvd_asegurar_tablas($bdd);
+    // 2026-12-03 (la usuaria): UN formato por colegio y período, aunque tenga varias fechas de venta. Si ya tiene uno
+    // activo (reservado o con pedidos), no se reserva otro.
+    $st = $bdd->prepare("SELECT id, consecutivo FROM formatos_vd WHERE estado = " . FVD_ESTADO_ACTIVO . " AND id_colegio = ? AND id_periodo = ? ORDER BY fecha_venta, consecutivo LIMIT 1");
+    $st->execute([(int)$idColegio, (int)$idPeriodo]);
+    if ($ya = $st->fetch(PDO::FETCH_ASSOC)) return ['id' => (int)$ya['id'], 'consecutivo' => (int)$ya['consecutivo'], 'repetido' => true];
     $token = md5('svd-reserva|' . (int)$idColegio . '|' . (int)$idPeriodo . '|' . $jornada['fecha']);
     $st = $bdd->prepare("SELECT id, consecutivo FROM formatos_vd WHERE token_registro = ?");
     $st->execute([$token]);
@@ -257,21 +265,52 @@ function svd_reservar(PDO $bdd, $idColegio, $idPeriodo, array $jornada) {
 }
 
 /**
+ * Un solo consecutivo reservado por colegio y período (2026-12-03, la usuaria): antes se reservaba uno por fecha de venta
+ * y un colegio con varias fechas quedaba con varios formatos vacíos. Se conserva el reservado más antiguo (la primera
+ * fecha de venta) y se anulan los demás vacíos (su número queda saltado). Los formatos con pedidos no se tocan.
+ * Devuelve cuántos anuló.
+ */
+function svd_unificar_reservados(PDO $bdd, $idColegio, $idPeriodo) {
+    $st = $bdd->prepare("SELECT id, consecutivo FROM formatos_vd WHERE estado = " . FVD_ESTADO_ACTIVO . " AND id_colegio = ? AND id_periodo = ?
+                           AND TRIM(COALESCE(ids_pedidos, '')) = '' ORDER BY fecha_venta, consecutivo");
+    $st->execute([(int)$idColegio, (int)$idPeriodo]);
+    $vacios = $st->fetchAll(PDO::FETCH_ASSOC);
+    if (count($vacios) < 2) return 0;
+    $queda = array_shift($vacios);
+    $upd = $bdd->prepare("UPDATE formatos_vd SET estado = " . FVD_ESTADO_ANULADO . ", updated_at = NOW() WHERE id = ? AND estado = " . FVD_ESTADO_ACTIVO . " AND TRIM(COALESCE(ids_pedidos, '')) = ''");
+    $n = 0;
+    foreach ($vacios as $f) {
+        $upd->execute([(int)$f['id']]);
+        if (!$upd->rowCount()) continue;
+        registrar_historial_estado($bdd, FVD_MODULO_HISTORIAL, (int)$f['id'], ESTADO_ANULADO, (int)($_SESSION['id'] ?? 0),
+            'Automático: un solo formato por colegio; la venta queda en el ' . fvd_numero($queda['consecutivo']));
+        $n++;
+    }
+    return $n;
+}
+
+/**
  * Ventas (formatos) a las que puede ir una devolución de venta directa con los pedidos $claves del colegio:
  *  - si alguno de los pedidos ya está en un formato, solo ese ('fijo'); pedidos en formatos distintos, o unos en un
  *    formato y otros sin formato, no se pueden devolver juntos ('error');
  *  - si no, los consecutivos reservados (sin pedidos) del colegio en el período ('reservados'), por fecha de venta.
- * Devuelve ['fijo' => ['id','consecutivo','fecha_venta']|null, 'reservados' => [...], 'error' => string|null].
+ * 'fechas' (2026-12-03, la usuaria): las fechas de venta del colegio (adopcion_vd_jornadas sin canceladas) para marcar
+ * cuáles cubre el formato; un solo consecutivo para todas. [['fecha','hi','hf','marcada','ocupada' => 'No. 7'|null]].
+ * Devuelve ['fijo' => ['id','consecutivo','fecha_venta','fechas']|null, 'reservados' => [...], 'fechas' => [...], 'error' => string|null].
  */
 function svd_ventas_para_devolucion(PDO $bdd, $idColegio, $idPeriodo, array $claves) {
-    $res = ['fijo' => null, 'reservados' => [], 'error' => null];
-    $formatos = [];
-    $st = $bdd->prepare("SELECT id, consecutivo, fecha_venta, ids_pedidos FROM formatos_vd WHERE estado = " . FVD_ESTADO_ACTIVO . " AND id_colegio = ? AND id_periodo = ? ORDER BY fecha_venta, consecutivo");
+    fvd_asegurar_tablas($bdd); // columna fechas_venta
+    $res = ['fijo' => null, 'reservados' => [], 'fechas' => [], 'error' => null];
+    svd_unificar_reservados($bdd, $idColegio, $idPeriodo);
+    $st = $bdd->prepare("SELECT id, consecutivo, fecha_venta, fechas_venta, ids_pedidos FROM formatos_vd WHERE estado = " . FVD_ESTADO_ACTIVO . " AND id_colegio = ? AND id_periodo = ? ORDER BY fecha_venta, consecutivo");
     $st->execute([(int)$idColegio, (int)$idPeriodo]);
     $porPedido = [];
+    $conPedidos = [];
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $f) {
-        $fx = ['id' => (int)$f['id'], 'consecutivo' => (int)$f['consecutivo'], 'fecha_venta' => $f['fecha_venta']];
+        $fx = ['id' => (int)$f['id'], 'consecutivo' => (int)$f['consecutivo'], 'fecha_venta' => $f['fecha_venta'],
+               'fechas' => trim((string)$f['fechas_venta']) !== '' ? fvd_fechas_venta($f) : []];
         if (trim((string)$f['ids_pedidos']) === '') { $res['reservados'][] = $fx; continue; }
+        $conPedidos[] = $fx + ['fechas_todas' => fvd_fechas_venta($f)];
         foreach (explode(',', $f['ids_pedidos']) as $c) $porPedido[$c] = $fx;
     }
     $enFormato = [];
@@ -287,7 +326,59 @@ function svd_ventas_para_devolucion(PDO $bdd, $idColegio, $idPeriodo, array $cla
     } elseif ($enFormato) {
         $res['fijo'] = reset($enFormato);
     }
+
+    // Fechas de venta del colegio. Ocupada = ya la cubre otro formato con pedidos. Marcadas: las que el formato ya tiene
+    // guardadas; si no tiene, todas las fechas ya pasadas (o de hoy) libres.
+    adopcion_vd_asegurar($bdd);
+    $st = $bdd->prepare("SELECT fecha, TIME_FORMAT(hora_inicio, '%H:%i') AS hi, TIME_FORMAT(hora_fin, '%H:%i') AS hf FROM adopcion_vd_jornadas
+                         WHERE id_colegio = ? AND id_periodo = ? AND cancelada = 0 ORDER BY fecha, hora_inicio");
+    $st->execute([(int)$idColegio, (int)$idPeriodo]);
+    $ocupadas = [];
+    foreach ($conPedidos as $f) {
+        if ($res['fijo'] && $f['id'] === $res['fijo']['id']) continue;
+        foreach ($f['fechas_todas'] as $d) $ocupadas[$d] = 'No. ' . $f['consecutivo'];
+    }
+    $guardadas = $res['fijo'] ? $res['fijo']['fechas'] : (count($res['reservados']) === 1 ? $res['reservados'][0]['fechas'] : []);
+    $hoy = date('Y-m-d');
+    $vistas = [];
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $j) {
+        if (isset($vistas[$j['fecha']])) continue; // dos jornadas el mismo día: una sola fecha
+        $vistas[$j['fecha']] = true;
+        $oc = $ocupadas[$j['fecha']] ?? null;
+        $res['fechas'][] = ['fecha' => $j['fecha'], 'hi' => $j['hi'], 'hf' => $j['hf'], 'ocupada' => $oc,
+                            'marcada' => !$oc && ($guardadas ? in_array($j['fecha'], $guardadas, true) : $j['fecha'] <= $hoy)];
+    }
     return $res;
+}
+
+/**
+ * Fechas de venta elegidas al registrar la devolución (2026-12-03): deben ser fechas de venta libres del colegio y, si
+ * el colegio tiene fechas, al menos una. Devuelve [error|null, ['Y-m-d', ...] ordenadas].
+ */
+function svd_validar_fechas(PDO $bdd, $idColegio, $idPeriodo, array $claves, array $fechas) {
+    $v = svd_ventas_para_devolucion($bdd, $idColegio, $idPeriodo, $claves);
+    if (!$v['fechas']) return [null, []];
+    $libres = array_column(array_filter($v['fechas'], fn($f) => !$f['ocupada']), 'fecha');
+    $fechas = array_values(array_unique(array_filter(array_map('strval', $fechas))));
+    if (!$fechas) return ['Elige al menos una fecha de venta del colegio para el formato.', []];
+    if (array_diff($fechas, $libres)) return ['Alguna fecha de venta elegida ya no está disponible. Recarga la página y elígelas de nuevo.', []];
+    sort($fechas);
+    return [null, $fechas];
+}
+
+/**
+ * Guarda en el formato las fechas de venta elegidas (2026-12-03): fechas_venta = todas; fecha_venta y el horario = los de
+ * la primera fecha. No toca un formato con la operación cerrada.
+ */
+function svd_guardar_fechas(PDO $bdd, $idFormato, $idColegio, $idPeriodo, array $fechas) {
+    if (!$fechas) return;
+    $st = $bdd->prepare("SELECT TIME_FORMAT(hora_inicio, '%H:%i:%s') AS hi, TIME_FORMAT(hora_fin, '%H:%i:%s') AS hf FROM adopcion_vd_jornadas
+                         WHERE id_colegio = ? AND id_periodo = ? AND fecha = ? AND cancelada = 0 ORDER BY hora_inicio LIMIT 1");
+    $st->execute([(int)$idColegio, (int)$idPeriodo, $fechas[0]]);
+    $j = $st->fetch(PDO::FETCH_ASSOC) ?: ['hi' => null, 'hf' => null];
+    $bdd->prepare("UPDATE formatos_vd SET fechas_venta = ?, fecha_venta = ?, hora_inicio = COALESCE(?, hora_inicio), hora_fin = COALESCE(?, hora_fin), updated_at = NOW()
+                   WHERE id = ? AND estado = " . FVD_ESTADO_ACTIVO . " AND etapa < " . FVD_ETAPA_CERRADO)
+        ->execute([implode(',', $fechas), $fechas[0], $j['hi'], $j['hf'], (int)$idFormato]);
 }
 
 /**

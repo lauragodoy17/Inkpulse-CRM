@@ -230,15 +230,28 @@ function adopcion_vd_atendidas(PDO $bdd, array $jornadas) {
     foreach ($grupos as &$g) usort($g, fn($a, $b) => strcmp($a['fecha'], $b['fecha']) ?: ((int)$a['id'] <=> (int)$b['id']));
     unset($g);
     $cols = array_values(array_unique(array_map(fn($j) => (int)$j['id_colegio'], $jornadas)));
+    $sqlF = "SELECT id, consecutivo, id_colegio, id_periodo, fecha_venta%s FROM formatos_vd
+             WHERE estado = 1 AND id_colegio IN (" . implode(',', $cols) . ") ORDER BY fecha_venta, id";
     try {
-        $formatos = $bdd->query("SELECT id, consecutivo, id_colegio, id_periodo, fecha_venta FROM formatos_vd
-                                 WHERE estado = 1 AND id_colegio IN (" . implode(',', $cols) . ") ORDER BY fecha_venta, id")->fetchAll(PDO::FETCH_ASSOC);
+        $formatos = $bdd->query(sprintf($sqlF, ', fechas_venta'))->fetchAll(PDO::FETCH_ASSOC);
     } catch (Exception $e) {
-        return []; // sin tabla de formatos todavía
+        try {
+            $formatos = $bdd->query(sprintf($sqlF, ''))->fetchAll(PDO::FETCH_ASSOC); // aún sin la columna fechas_venta
+        } catch (Exception $e2) {
+            return []; // sin tabla de formatos todavía
+        }
     }
     $res = [];
     $sinCoincidir = [];
     foreach ($formatos as $f) {
+        // Formato con varias fechas de venta (fechas_venta, 2026-12-03): atiende todas esas fechas del colegio.
+        $varias = array_filter(array_map('trim', explode(',', (string)($f['fechas_venta'] ?? ''))));
+        if ($varias) {
+            foreach ($grupos[$f['id_colegio'] . '-' . $f['id_periodo']] ?? [] as $j) {
+                if (in_array($j['fecha'], $varias, true) && !isset($res[$j['id']])) $res[$j['id']] = $f;
+            }
+            continue;
+        }
         $hecho = false;
         foreach ($grupos[$f['id_colegio'] . '-' . $f['id_periodo']] ?? [] as $j) {
             if ($j['fecha'] === $f['fecha_venta'] && !isset($res[$j['id']])) { $res[$j['id']] = $f; $hecho = true; break; }

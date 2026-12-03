@@ -214,6 +214,7 @@ $tipo_inicial = isset($_GET['tipo']) ? dvv_tipo_devolucion((string)$_GET['tipo']
     .dm-venta:hover { border-color:#93c5fd; }
     .dm-venta.on { border-color:var(--dm-azul2); background:#eff6ff; }
     .dm-venta small { color:#64748b; }
+    .dm-venta.dm-fecha-ocupada { cursor:not-allowed; opacity:.6; background:#f8fafc; }
     .dm-doc-op-txt { font-size:.78rem; color:var(--dm-gris); }
     .vd-add { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px; }
     .vd-add-sel { flex:1 1 320px; max-width:560px; min-width:0; }
@@ -510,25 +511,46 @@ $tipo_inicial = isset($_GET['tipo']) ? dvv_tipo_devolucion((string)$_GET['tipo']
   // A qué venta (consecutivo del formato) corresponde la devolución (2026-11-24): el consecutivo se reserva el día de la
   // venta sin pedidos y aquí se elige; los pedidos de la devolución quedan en ese formato. Si ya están en un formato, va a ese.
   function fechaCorta(f) { var p = String(f || '').split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : ''; }
+  // Fechas de venta del colegio que cubre el formato (2026-12-03, la usuaria): se marcan varias, un solo consecutivo.
+  function selectorFechas(v) {
+    if (!v.fechas || !v.fechas.length) return '';
+    var h = '<div class="dm-subtitulo"><i class="bi bi-calendar-week"></i> Fechas de venta de este formato</div><div class="dm-ventas">';
+    v.fechas.forEach(function (f) {
+      var hora = f.hi ? ' <small>' + esc(f.hi) + (f.hf ? '–' + esc(f.hf) : '') + '</small>' : '';
+      if (f.ocupada) {
+        h += '<label class="dm-venta dm-fecha-ocupada" title="Ya está en el formato ' + esc(f.ocupada) + '"><i class="bi bi-lock"></i><span>' + esc(fechaCorta(f.fecha)) + hora + '<br><small>En el formato ' + esc(f.ocupada) + '</small></span></label>';
+        return;
+      }
+      h += '<label class="dm-venta' + (f.marcada ? ' on' : '') + '"><input type="checkbox" class="dm-check dm-fecha-chk" name="fechas_venta[]" value="' + esc(f.fecha) + '"' + (f.marcada ? ' checked' : '') + '>'
+        + '<span>' + esc(fechaCorta(f.fecha)) + hora + '</span></label>';
+    });
+    return h + '</div><div class="dm-sub" style="margin:-4px 0 14px;">Marca los días que vendieron: todos quedan en un solo consecutivo.</div>';
+  }
   function selectorVenta(v) {
     if (!v) return '';
     if (v.error) return aviso('err', 'bi-x-octagon', esc(v.error));
     var h = '<div class="dm-subtitulo"><i class="bi bi-clipboard-check"></i> ¿A qué venta corresponde?</div><div class="dm-ventas">';
     if (v.fijo) {
       return h + '<label class="dm-venta on"><input type="hidden" name="id_formato" value="' + v.fijo.id + '"><i class="bi bi-lock-fill"></i>'
-        + '<span><strong>Formato No. ' + v.fijo.consecutivo + '</strong> · venta ' + esc(fechaCorta(v.fijo.fecha_venta)) + '<br><small>Sus pedidos ya están en este formato.</small></span></label></div>';
+        + '<span><strong>Formato No. ' + v.fijo.consecutivo + '</strong><br><small>Sus pedidos ya están en este formato.</small></span></label></div>' + selectorFechas(v);
     }
     if (!v.reservados.length) {
-      return h + '<div class="dm-sub" style="margin:0 0 12px;"><i class="bi bi-info-circle"></i> Este colegio no tiene ventas con consecutivo reservado: al registrar la devolución se crea un formato nuevo.</div></div>';
+      return h + '<div class="dm-sub" style="margin:0 0 12px;"><i class="bi bi-info-circle"></i> Este colegio no tiene consecutivo reservado: al registrar la devolución se crea un formato nuevo.</div></div>' + selectorFechas(v);
+    }
+    if (v.reservados.length === 1) { // un solo formato por colegio (2026-12-03): no hay nada que elegir
+      var f1 = v.reservados[0];
+      return h + '<label class="dm-venta on"><input type="hidden" name="id_formato" value="' + f1.id + '"><i class="bi bi-lock-fill"></i>'
+        + '<span><strong>Formato No. ' + f1.consecutivo + '</strong><br><small>Todos los pedidos y las fechas de venta elegidas quedan en este formato.</small></span></label></div>' + selectorFechas(v);
     }
     v.reservados.forEach(function (f, i) {
       var sel = i === v.reservados.length - 1; // la venta más reciente
       h += '<label class="dm-venta' + (sel ? ' on' : '') + '"><input type="radio" class="dm-check" name="id_formato" value="' + f.id + '"' + (sel ? ' checked' : '') + '>'
         + '<span><strong>Formato No. ' + f.consecutivo + '</strong> · venta ' + esc(fechaCorta(f.fecha_venta)) + '</span></label>';
     });
-    return h + '</div><div class="dm-sub" style="margin:-4px 0 14px;">Los pedidos de esta devolución quedarán en el formato elegido.</div>';
+    return h + '</div><div class="dm-sub" style="margin:-4px 0 14px;">Los pedidos de esta devolución quedarán en el formato elegido.</div>' + selectorFechas(v);
   }
-  $(document).on('change', '.dm-venta input[type=radio]', function () { $('.dm-venta').removeClass('on'); $(this).closest('.dm-venta').addClass('on'); });
+  $(document).on('change', '.dm-fecha-chk', function () { $(this).closest('.dm-venta').toggleClass('on', this.checked); });
+  $(document).on('change', '.dm-venta input[type=radio]', function () { $('.dm-venta').has('input[type=radio]').removeClass('on'); $(this).closest('.dm-venta').addClass('on'); });
 
   function pintarVD(r) {
     VD_DISP = {}; VD_NOMBRE = {}; VD_PAQ = {}; VD_GRADO = {}; VD_CURSOS = {};
@@ -765,6 +787,7 @@ $tipo_inicial = isset($_GET['tipo']) ? dvv_tipo_devolucion((string)$_GET['tipo']
     if (!total) { inkToast('Ingresa al menos un paquete o libro a devolver.', 'warn'); return; }
     if ($('.vd-exceso').length) { inkToast('Hay libros que pasan lo disponible en las remisiones elegidas.', 'error'); return; }
     if ($(form).find('.dm-venta input[type=radio]').length && !$(form).find('.dm-venta input[type=radio]:checked').length) { inkToast('Elige a qué venta (formato) corresponde la devolución.', 'warn'); return; }
+    if ($(form).find('.dm-fecha-chk').length && !$(form).find('.dm-fecha-chk:checked').length) { inkToast('Marca al menos una fecha de venta del formato.', 'warn'); return; }
     recalcAbiertos();
     var $mal = $('.vd-ab .vd-sp-mal');
     if ($mal.length) { inkToast('Revisa los paquetes abiertos: cada libro vendido necesita su precio y el descuento va de 0 a 100 (máx. 2 decimales).', 'error'); $mal.first().focus(); return; }

@@ -76,7 +76,7 @@ $pesos = fn($v) => '$ ' . number_format((float)$v, 0, ',', '.');
                 $anulado = (int)$f['estado'] === FVD_ESTADO_ANULADO; ?>
               <tr>
                 <td data-order="<?= (int)$f['consecutivo'] ?>"><strong><?= (int)$f['consecutivo'] ?></strong></td>
-                <td data-order="<?= htmlspecialchars($f['fecha_venta']) ?>"><?= date('d/m/Y', strtotime($f['fecha_venta'])) ?></td>
+                <td data-order="<?= htmlspecialchars($f['fecha_venta']) ?>"><?= htmlspecialchars(fvd_fechas_texto($f)) ?></td>
                 <td><?= htmlspecialchars($f['colegio']) ?></td>
                 <td><?= htmlspecialchars($f['periodo'] ?? '') ?></td>
                 <?php $reservado_f = trim((string)$f['ids_pedidos']) === ''; /* consecutivo reservado el día de la venta (2026-11-24) */ ?>

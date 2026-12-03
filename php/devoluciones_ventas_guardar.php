@@ -37,6 +37,11 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !$claves) {
     $id_formato = $es_vd ? (int)($_POST['id_formato'] ?? 0) : 0;
     $ped0 = $es_vd ? dvv_obtener_pedido($bdd, $claves[0]) : null;
     $error_venta = $ped0 ? svd_validar_venta($bdd, $id_formato, (int)$ped0['id_colegio'], (int)$ped0['id_periodo'], $claves) : null;
+    // Fechas de venta que cubre el formato (2026-12-03): varias fechas, un solo consecutivo.
+    $fechas_venta = [];
+    if ($ped0 && !$error_venta) {
+        [$error_venta, $fechas_venta] = svd_validar_fechas($bdd, (int)$ped0['id_colegio'], (int)$ped0['id_periodo'], $claves, (array)($_POST['fechas_venta'] ?? []));
+    }
     $res = $error_venta ? ['ok' => false, 'error' => $error_venta]
          : dvv_guardar_devolucion($bdd, $claves, $cantidades, $observaciones, (string)($_POST['token'] ?? ''),
                                   dvv_tipo_devolucion((string)($_POST['tipo_devolucion'] ?? '')), $docs_sel, $post_vd, $cursos_post);
@@ -49,6 +54,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !$claves) {
         if ($es_vd && empty($res['repetida'])) {
             $formato = fvd_desde_devolucion($bdd, $res['id_devolucion'], $id_formato);
             if ($formato['ok']) {
+                svd_guardar_fechas($bdd, (int)$formato['id'], (int)$ped0['id_colegio'], (int)$ped0['id_periodo'], $fechas_venta);
                 // 2026-11-24: la 2a devolución de venta directa se suma al formato de la 1a y descuenta sus unidades.
                 if ($formato['accion'] === 'agregado') {
                     $txt = 'La devolución #' . (int)$res['id_devolucion'] . ' se sumó al formato de venta directa: se descontaron sus unidades de lo vendido y se recalculó el total'

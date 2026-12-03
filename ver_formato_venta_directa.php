@@ -200,7 +200,7 @@ $pend = fn($ok) => $ok ? '' : '<div class="fx-th-pend fx-noprint">Pendiente</div
           <?= $anulado ? '<span class="fx-anulado">Anulado</span>' : ($f['etapa'] >= FVD_ETAPA_CERRADO ? '<span class="fx-leg fx-noprint">Operación cerrada</span>' : '<span class="fx-pend fx-noprint">' . $h($momento) . '</span>') ?></p>
         <div class="fx-col"><?= $h(mb_strtoupper($f['colegio'])) ?><?= $f['numero_adopcion'] ? ' (' . $h($f['numero_adopcion']) . ')' : '' ?></div>
         <div class="fx-datos">
-          <div><b>Fecha venta:</b> <?= $h(date('d/m/Y', strtotime($f['fecha_venta']))) ?></div>
+          <div><b><?= count(fvd_fechas_venta($f)) > 1 ? 'Fechas venta' : 'Fecha venta' ?>:</b> <?= $h(fvd_fechas_texto($f)) ?></div>
           <div><b>Hora de venta:</b> <?= $h($horas) ?></div>
           <div><b>Responsable venta:</b> <?= $h($f['responsable']) ?></div>
           <div><b>Tel del responsable:</b> <?= $h($f['tel_responsable']) ?></div>
@@ -346,7 +346,7 @@ $pend = fn($ok) => $ok ? '' : '<div class="fx-th-pend fx-noprint">Pendiente</div
               <th>Inventario entregado<?php if ($enc_rem !== ''): ?><div class="fx-th-ref"><?= $h($enc_rem) ?></div><?php endif; ?><?= $pend($entregado) ?></th><th>Unidades devueltas<?php /* devoluciones registradas del formato (2026-11-24), como las remisiones en el entregado */ foreach ($f['legalizacion']['todas'] ?? [] as $i_dv => $dv_h): ?><div class="fx-th-ref"><?= $n_devs > 1 ? ($i_dv + 1) . 'ª: ' : '' ?><a href="devolucion_colegio.php?id_pedido=<?= (int)$dv_h['id'] ?>" target="_blank">Devolución #<?= (int)$dv_h['id'] ?></a></div><?php endforeach; ?><?= $pend($con_devolucion) ?></th><th>Recibido final<?= $pend($con_devolucion) ?></th><th>Unidades vendidas<?= $pend($con_devolucion) ?></th><th>Precio venta<?= $pend($con_devolucion) ?></th><th>Total venta<?= $pend($con_devolucion) ?></th><?php if ($recibido && !$sin_bodega): ?><th>Recibidas bodega</th><?php endif; ?></tr></thead>
             <tbody>
               <?php if ($f['reservado']): /* consecutivo reservado el día de la venta, sin pedidos (2026-11-24) */ ?>
-              <tr><td colspan="<?= $n_cols ?>" class="c" style="padding:18px;color:#475569;">Consecutivo reservado para la venta del <?= $h(date('d/m/Y', strtotime($f['fecha_venta']))) ?>. Los pedidos y sus títulos aparecen al registrar la devolución eligiendo esta venta (Devoluciones → Devolución de venta directa).</td></tr>
+              <tr><td colspan="<?= $n_cols ?>" class="c" style="padding:18px;color:#475569;">Consecutivo reservado para la venta del <?= $h(fvd_fechas_texto($f)) ?>. Los pedidos y sus títulos aparecen al registrar la devolución eligiendo esta venta (Devoluciones → Devolución de venta directa).</td></tr>
               <?php endif; ?>
               <?php foreach (fvd_filas_por_curso($bdd, $f) as $fila): if (isset($fila['curso'])): /* libros sueltos y plan lector por curso de la adopción (2026-11-23) */ ?>
               <tr class="fx-curso<?= strpos($fila['curso'], 'Plan lector') === 0 ? ' fx-plan' : '' ?>"><td colspan="<?= $n_cols ?>"><?= $h($fila['curso']) ?></td></tr>

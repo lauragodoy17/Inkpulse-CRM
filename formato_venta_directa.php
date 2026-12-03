@@ -431,7 +431,7 @@ $cabecera = function ($n, $extra = '') use ($pasos, $estado_paso, $hecho_por) {
           <?php else: ?>
             <div class="fv-grid">
               <div class="fv-dato"><span>Colegio</span><strong><?= $h($colegio) ?></strong></div>
-              <div class="fv-dato"><span>Fecha de venta</span><strong><?= $h(date('d/m/Y', strtotime($f['fecha_venta']))) ?></strong></div>
+              <div class="fv-dato"><span><?= count(fvd_fechas_venta($f)) > 1 ? 'Fechas de venta' : 'Fecha de venta' ?></span><strong><?= $h(fvd_fechas_texto($f)) ?></strong></div>
               <div class="fv-dato"><span>Responsable de la solicitud</span><strong><?= $h($f['usuario'] ?: '—') ?></strong></div>
               <div class="fv-dato"><span>Registrada</span><strong><?= $h($fecha_hora($f['created_at'])) ?></strong></div>
             </div>
@@ -532,7 +532,7 @@ $cabecera = function ($n, $extra = '') use ($pasos, $estado_paso, $hecho_por) {
             <div class="fv-aviso"><i class="bi bi-magic"></i> Formato creado automáticamente con <?= $f['legalizacion'] ? htmlspecialchars(fvd_texto_devoluciones($f['legalizacion'])) : 'la devolución' ?><?= count($f['legalizacion']['ids'] ?? []) > 1 ? ' (las unidades de todas se suman en las devueltas)' : '' ?>: el inventario entregado es lo despachado (World Office o, sin documento, lo solicitado) y no lleva firmas de entrega.</div>
           <?php endif; ?>
           <div class="fv-grid">
-            <div class="fv-dato"><span>Fecha / hora de venta</span><strong><?= $h(date('d/m/Y', strtotime($f['fecha_venta']))) ?> <?= $f['hora_inicio'] ? $h(date('g:i A', strtotime($f['hora_inicio']))) . ($f['hora_fin'] ? ' – ' . $h(date('g:i A', strtotime($f['hora_fin']))) : '') : '' ?></strong></div>
+            <div class="fv-dato"><span>Fecha / hora de venta</span><strong><?= $h(fvd_fechas_texto($f)) ?> <?= $f['hora_inicio'] ? $h(date('g:i A', strtotime($f['hora_inicio']))) . ($f['hora_fin'] ? ' – ' . $h(date('g:i A', strtotime($f['hora_fin']))) : '') : '' ?></strong></div>
             <div class="fv-dato"><span>Responsable del colegio</span><strong><?= $h($f['contacto_colegio'] ?: '—') ?> <?= $f['tel_contacto'] ? '· ' . $h($f['tel_contacto']) : '' ?></strong></div>
             <div class="fv-dato"><span>Dirección</span><strong><?= $h($f['direccion'] ?: '—') ?></strong></div>
             <div class="fv-dato"><span>Responsable de la venta</span><strong><?= $h($f['responsable']) ?> <?= $f['tel_responsable'] ? '· ' . $h($f['tel_responsable']) : '' ?></strong></div>

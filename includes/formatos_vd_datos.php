@@ -208,6 +208,11 @@ function fvd_asegurar_tablas(PDO $bdd) {
     // Tabla por grado del cierre de ventas: libros con Kit / Suelto y kits armados solos (2026-11-26, formatos_vd_libros.php).
     fvdl_asegurar_tabla($bdd);
     fvdn_asegurar_tablas($bdd); // pedidos de faltantes y adjuntos (2026-11-30)
+    // Fechas de venta que cubre el formato (2026-12-03, la usuaria): un solo consecutivo por colegio aunque venda varios
+    // días; se eligen al registrar la devolución. 'Y-m-d,Y-m-d'; NULL = solo fecha_venta.
+    if (!$bdd->query("SHOW COLUMNS FROM formatos_vd LIKE 'fechas_venta'")->fetch()) {
+        try { $bdd->exec("ALTER TABLE formatos_vd ADD COLUMN fechas_venta VARCHAR(255) NULL AFTER fecha_venta"); } catch (Exception $e) { /* ya existe */ }
+    }
     // Formatos creados antes del flujo por etapas (2026-10-22).
     if (!$bdd->query("SHOW COLUMNS FROM formatos_vd LIKE 'etapa'")->fetch()) {
         foreach (["ALTER TABLE formatos_vd ADD COLUMN etapa TINYINT NOT NULL DEFAULT 1 AFTER ids_pedidos",
@@ -226,6 +231,21 @@ function fvd_asegurar_tablas(PDO $bdd) {
 /** "Formato venta directa No. 12". */
 function fvd_numero($consecutivo) {
     return 'Formato venta directa No. ' . (int)$consecutivo;
+}
+
+/** Fechas de venta del formato ['Y-m-d', ...] (fechas_venta; si no hay, la fecha_venta). */
+function fvd_fechas_venta(array $f) {
+    $l = array_values(array_filter(array_map('trim', explode(',', (string)($f['fechas_venta'] ?? '')))));
+    if (!$l && !empty($f['fecha_venta'])) $l = [$f['fecha_venta']];
+    sort($l);
+    return $l;
+}
+
+/** "01/12/2026, 02/12/2026 y 03/12/2026". */
+function fvd_fechas_texto(array $f) {
+    $l = array_map(fn($d) => date('d/m/Y', strtotime($d)), fvd_fechas_venta($f));
+    $u = array_pop($l);
+    return $l ? implode(', ', $l) . ' y ' . $u : (string)$u;
 }
 
 /** En qué va el formato (lo que está pendiente). */
@@ -764,7 +784,7 @@ function fvd_huella(PDO $bdd, $idFormato) {
 /** Formatos dentro del alcance del usuario, los más recientes primero. */
 function fvd_listar(PDO $bdd) {
     [$alcance, $params] = dm_filtro_alcance_sql();
-    $st = $bdd->prepare("SELECT f.id, f.consecutivo, f.etapa, f.fecha_venta, f.ids_pedidos, f.responsable, f.total_venta, f.suma_total, f.diferencia, f.estado,
+    $st = $bdd->prepare("SELECT f.id, f.consecutivo, f.etapa, f.fecha_venta, f.fechas_venta, f.ids_pedidos, f.responsable, f.total_venta, f.suma_total, f.diferencia, f.estado,
                                 f.created_at, c.colegio, pe.periodo, CONCAT(TRIM(u.nombres), ' ', TRIM(u.apellidos)) AS usuario,
                                 (SELECT SUM(i.vendidas) FROM formatos_vd_items i WHERE i.id_formato = f.id) AS vendidas,
                                 (SELECT d.id FROM devoluciones_v d WHERE d.id_formato_vd = f.id AND d.estado <> " . DVD_ESTADO_DEVOL_ANULADA . " ORDER BY d.id DESC LIMIT 1) AS id_devolucion,
