@@ -795,19 +795,27 @@ function calcular_lineas_backorder($bdd, $idPeriodo = null, $idUsuario = null, $
     //     tener documento. Se excluyen del cálculo de backorder (en vez de contarlos como 100%
     //     pendiente, o de confiar en un documento no verificable) y se listan aparte para revisión
     //     manual.
+    //     Fecha del despacho (2026-12-04, la usuaria: pedidos de 2026 sin backorder): ordenes_pedidos.fecha_entrega casi
+    //     nunca se llena (queda 0000-00-00, y eso es "menor" que la fecha de corte), la fecha real queda en op_atendidas al
+    //     atender la OP. Se toma la de la OP, si no la última de op_atendidas y si tampoco, el día en que se creó la OP.
+    $fechaDespachoSql = "COALESCE(NULLIF(o.fecha_entrega, '0000-00-00'),
+                                  (SELECT MAX(NULLIF(oa.fecha_entrega, '0000-00-00')) FROM op_atendidas oa WHERE oa.opid = o.id),
+                                  DATE(o.fecha))";
     $preMigracionPorPedido = []; // id_pedido => fecha_entrega
-    $stmtPreMigDirectas = $bdd->prepare("SELECT id_pedido, fecha_entrega
-                                          FROM ordenes_pedidos
-                                          WHERE estado = 2 AND fecha_entrega < ? AND id_pedido IN ($ph)");
-    $stmtPreMigDirectas->execute(array_merge([BACKORDERS_FECHA_MIGRACION_WO], $idsPedido));
+    $stmtPreMigDirectas = $bdd->prepare("SELECT o.id_pedido, $fechaDespachoSql AS fecha_entrega
+                                          FROM ordenes_pedidos o
+                                          WHERE o.estado = 2 AND o.id_pedido IN ($ph)
+                                          HAVING fecha_entrega IS NULL OR fecha_entrega < ?");
+    $stmtPreMigDirectas->execute(array_merge($idsPedido, [BACKORDERS_FECHA_MIGRACION_WO]));
     foreach ($stmtPreMigDirectas->fetchAll(PDO::FETCH_ASSOC) as $row) {
         $preMigracionPorPedido[(int)$row['id_pedido']] = $row['fecha_entrega'];
     }
-    $stmtPreMigAgrupadas = $bdd->prepare("SELECT a.id_pedido, o.fecha_entrega
+    $stmtPreMigAgrupadas = $bdd->prepare("SELECT a.id_pedido, $fechaDespachoSql AS fecha_entrega
                                            FROM op_pedidos_agrupados a
                                            JOIN ordenes_pedidos o ON o.id = a.op
-                                           WHERE o.estado = 2 AND o.fecha_entrega < ? AND a.id_pedido IN ($ph)");
-    $stmtPreMigAgrupadas->execute(array_merge([BACKORDERS_FECHA_MIGRACION_WO], $idsPedido));
+                                           WHERE o.estado = 2 AND a.id_pedido IN ($ph)
+                                           HAVING fecha_entrega IS NULL OR fecha_entrega < ?");
+    $stmtPreMigAgrupadas->execute(array_merge($idsPedido, [BACKORDERS_FECHA_MIGRACION_WO]));
     foreach ($stmtPreMigAgrupadas->fetchAll(PDO::FETCH_ASSOC) as $row) {
         $idP = (int)$row['id_pedido'];
         if (!isset($preMigracionPorPedido[$idP])) $preMigracionPorPedido[$idP] = $row['fecha_entrega'];
