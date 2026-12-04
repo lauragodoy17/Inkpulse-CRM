@@ -213,6 +213,19 @@ function fvd_asegurar_tablas(PDO $bdd) {
     if (!$bdd->query("SHOW COLUMNS FROM formatos_vd LIKE 'fechas_venta'")->fetch()) {
         try { $bdd->exec("ALTER TABLE formatos_vd ADD COLUMN fechas_venta VARCHAR(255) NULL AFTER fecha_venta"); } catch (Exception $e) { /* ya existe */ }
     }
+    // Dinero por fecha de venta (2026-12-04, la usuaria): base de caja y recaudo de cada día que cubre el formato. Los
+    // totales de formatos_vd (efectivo, datafono, breb, base, gastos) son la suma de estas filas (reportes y consolidado).
+    $bdd->exec("CREATE TABLE IF NOT EXISTS formatos_vd_dinero (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        id_formato INT NOT NULL,
+        fecha DATE NOT NULL,
+        base_entregada DECIMAL(14,2) NOT NULL DEFAULT 0,
+        gastos DECIMAL(14,2) NOT NULL DEFAULT 0,
+        efectivo DECIMAL(14,2) NOT NULL DEFAULT 0,
+        breb DECIMAL(14,2) NOT NULL DEFAULT 0,
+        datafono DECIMAL(14,2) NOT NULL DEFAULT 0,
+        UNIQUE KEY uniq_formatos_vd_dinero (id_formato, fecha)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8");
     // Formatos creados antes del flujo por etapas (2026-10-22).
     if (!$bdd->query("SHOW COLUMNS FROM formatos_vd LIKE 'etapa'")->fetch()) {
         foreach (["ALTER TABLE formatos_vd ADD COLUMN etapa TINYINT NOT NULL DEFAULT 1 AFTER ids_pedidos",
@@ -239,6 +252,34 @@ function fvd_fechas_venta(array $f) {
     if (!$l && !empty($f['fecha_venta'])) $l = [$f['fecha_venta']];
     sort($l);
     return $l;
+}
+
+/** Campos del dinero de cada fecha de venta (formatos_vd_dinero), en el orden de la pantalla. */
+const FVD_DINERO_CAMPOS = ['base_entregada' => 'Base entregada', 'gastos' => 'Gastos', 'efectivo' => 'Efectivo', 'breb' => 'QR (Bre-B)', 'datafono' => 'Datáfono'];
+
+/**
+ * Dinero por fecha de venta del formato (2026-12-04, la usuaria): [fecha => [campo => valor] + 'base_devuelta','suma'], una
+ * por cada fecha que cubre el formato. Formatos cerrados antes (sin filas por fecha): sus totales van en la primera fecha.
+ */
+function fvd_dinero_por_fecha(PDO $bdd, array $f) {
+    $fechas = fvd_fechas_venta($f) ?: [date('Y-m-d', strtotime($f['created_at'] ?? 'now'))];
+    $st = $bdd->prepare("SELECT * FROM formatos_vd_dinero WHERE id_formato = ? ORDER BY fecha");
+    $st->execute([(int)$f['id']]);
+    $guardado = [];
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $guardado[$r['fecha']] = $r;
+    foreach (array_keys($guardado) as $d) if (!in_array($d, $fechas, true)) $fechas[] = $d; // fecha quitada después: no se pierde
+    sort($fechas);
+    $res = [];
+    foreach ($fechas as $i => $d) {
+        $fila = [];
+        foreach (array_keys(FVD_DINERO_CAMPOS) as $k) {
+            $fila[$k] = isset($guardado[$d]) ? (float)$guardado[$d][$k] : (!$guardado && $i === 0 ? (float)($f[$k] ?? 0) : 0.0);
+        }
+        $fila['base_devuelta'] = $fila['base_entregada'] - $fila['gastos'];
+        $fila['suma'] = $fila['efectivo'] + $fila['breb'] + $fila['datafono'];
+        $res[$d] = $fila;
+    }
+    return $res;
 }
 
 /** "01/12/2026, 02/12/2026 y 03/12/2026". */
@@ -2196,14 +2237,21 @@ function fvd_cerrar_padre(PDO $bdd, array $f, array $post = [], $cerrar = true) 
         return ['ok' => false, 'error' => 'Falta el precio de venta a padre de: ' . implode(', ', array_slice($cl['sin_precio'], 0, 5)) . (count($cl['sin_precio']) > 5 ? ' (y ' . (count($cl['sin_precio']) - 5) . ' más)' : '')
             . '. Configúralo en Adopciones del colegio y vuelve a intentarlo.'];
     }
-    $pago = [];
-    foreach (['base_entregada' => 'Base entregada', 'gastos' => 'Gastos', 'efectivo' => 'Efectivo', 'breb' => 'QR (Bre-B)', 'datafono' => 'Datáfono'] as $k => $lbl) {
-        $v = array_key_exists($k, $post) ? fvd_leer_pesos($post[$k]) : (float)$f[$k];
-        if ($v === null) return ['ok' => false, 'error' => $lbl . ': escribe un valor en pesos, sin decimales.'];
-        $pago[$k] = (float)$v;
+    // Dinero por fecha de venta (2026-12-04, la usuaria): $post['dinero'][fecha][campo]; los totales del formato son la suma.
+    $porFecha = fvd_dinero_por_fecha($bdd, $f);
+    foreach ((array)($post['dinero'] ?? []) as $fecha => $vals) {
+        if (!isset($porFecha[$fecha])) return ['ok' => false, 'error' => 'Las fechas de venta del formato cambiaron. Recarga el formato.'];
+        $txtFecha = date('d/m/Y', strtotime($fecha));
+        foreach (FVD_DINERO_CAMPOS as $k => $lbl) {
+            if (!array_key_exists($k, (array)$vals)) continue;
+            $v = fvd_leer_pesos($vals[$k]);
+            if ($v === null) return ['ok' => false, 'error' => $lbl . ' (' . $txtFecha . '): escribe un valor en pesos, sin decimales.'];
+            $porFecha[$fecha][$k] = (float)$v;
+        }
+        if ($porFecha[$fecha]['gastos'] > $porFecha[$fecha]['base_entregada']) return ['ok' => false, 'error' => 'Venta del ' . $txtFecha . ': los gastos no pueden ser más que la base entregada.'];
     }
-    // Base de caja (2026-12-04, la usuaria): base entregada − gastos = base devuelta.
-    if ($pago['gastos'] > $pago['base_entregada']) return ['ok' => false, 'error' => 'Los gastos no pueden ser más que la base entregada.'];
+    $pago = array_fill_keys(array_keys(FVD_DINERO_CAMPOS), 0.0);
+    foreach ($porFecha as $fila) foreach ($pago as $k => $_) $pago[$k] += $fila[$k];
     $pago['base_devuelta'] = $pago['base_entregada'] - $pago['gastos'];
     $suma = $pago['efectivo'] + $pago['datafono'] + $pago['breb'];
     $dif = round($suma - (float)$cl['gran_total'], 2);
@@ -2216,9 +2264,12 @@ function fvd_cerrar_padre(PDO $bdd, array $f, array $post = [], $cerrar = true) 
         [, $t] = fvd_conciliar($f, fvd_precios_actuales($bdd, $f));
         $d += ['total_venta' => $cl['gran_total'], 'valor_inventario' => $t['valor_inventario'], 'libros_novedades' => FVDL_MANUAL];
     }
-    return fvd_en_transaccion($bdd, $f['id'], FVD_ETAPA_RECIBIDO, function () use ($bdd, $f, $d, $cl, $cerrar, $dif) {
+    return fvd_en_transaccion($bdd, $f['id'], FVD_ETAPA_RECIBIDO, function () use ($bdd, $f, $d, $cl, $cerrar, $dif, $porFecha) {
         $bdd->prepare("UPDATE formatos_vd SET " . implode(', ', array_map(fn($c) => "$c = ?", array_keys($d))) . ", updated_at = NOW() WHERE id = ?")
             ->execute(array_merge(array_values($d), [(int)$f['id']]));
+        $bdd->prepare("DELETE FROM formatos_vd_dinero WHERE id_formato = ?")->execute([(int)$f['id']]);
+        $ins = $bdd->prepare("INSERT INTO formatos_vd_dinero (id_formato, fecha, base_entregada, gastos, efectivo, breb, datafono) VALUES (?, ?, ?, ?, ?, ?, ?)");
+        foreach ($porFecha as $fecha => $x) $ins->execute([(int)$f['id'], $fecha, $x['base_entregada'], $x['gastos'], $x['efectivo'], $x['breb'], $x['datafono']]);
         if ($cerrar) {
             fvdl_guardar_filas($bdd, $f['id'], $cl['filas_guardar'], $cl['kits_guardar']);
             fvd_pasar_etapa($bdd, $f['id'], FVD_ETAPA_CERRADO, round($dif) != 0 ? 'Diferencia $ ' . number_format($dif, 0, ',', '.') . ' justificada' : null);

@@ -379,6 +379,8 @@ $cabecera = function ($n, $extra = '') use ($pasos, $estado_paso, $hecho_por) {
     .fv-modal { position:fixed; inset:0; background:rgba(15,23,42,.5); z-index:9980; display:none; align-items:center; justify-content:center; padding:16px; }
     .fv-modal > form { background:#fff; border-radius:14px; padding:22px; width:440px; max-width:100%; }
     .fv-caja-3 { grid-template-columns:repeat(3,1fr); }
+    .fv-dia { border:1px solid var(--fv-borde); border-radius:14px; padding:12px 14px 14px; margin-bottom:14px; background:#fff; }
+    .fv-dia-tit { font-weight:800; color:var(--fv-tinta); margin-bottom:10px; font-size:.9rem; }
     @media (max-width:992px) { .fv-caja { grid-template-columns:1fr; } .fv-resumen { grid-template-columns:1fr 1fr; } .fv-quien { margin-left:0; width:100%; } }
   </style>
 </head>
@@ -899,30 +901,37 @@ $cabecera = function ($n, $extra = '') use ($pasos, $estado_paso, $hecho_por) {
             <?php if ($cp['sin_precio']): ?>
             <div class="fv-aviso err" style="margin-top:12px;"><i class="bi bi-exclamation-triangle"></i> Falta el precio de venta a padre de: <?= $h(implode(', ', $cp['sin_precio'])) ?>. Configúralo en Adopciones del colegio para poder cerrar.</div>
             <?php endif; ?>
-            <?php /* Recaudo de la venta (2026-12-04, la usuaria): vuelve el cuadro de efectivo, QR y datáfono (fvd_cerrar_padre). */ ?>
-            <div class="fv-sub">Dinero</div>
+            <?php /* Dinero por fecha de venta (2026-12-04, la usuaria): un cuadro de base de caja y recaudo por cada fecha que cubre
+                 el formato (fvd_dinero_por_fecha / fvd_cerrar_padre) y el cuadre general contra el total de venta. */
+              $dinero = fvd_dinero_por_fecha($bdd, $f);
+              $din_in = fn($x) => (float)$x ? (string)(int)$x : ''; ?>
+            <div class="fv-sub">Dinero por fecha de venta</div>
             <fieldset <?= $cerrado || !$activo ? 'disabled' : '' ?> style="border:0;padding:0;margin:0;min-width:0;">
-            <div class="fv-caja fv-caja-3">
-              <div class="fv-card">
-                <?php /* Base de caja (2026-12-04, la usuaria): base entregada − gastos = base devuelta. */ ?>
-                <div class="fv-card-tit"><i class="bi bi-wallet2"></i> Base de caja</div>
-                <div class="fv-m"><label for="f_base_entregada">Base entregada</label><div class="fv-pesos-in"><span>$</span><input type="number" class="fv-pesos" id="f_base_entregada" name="base_entregada" min="0" step="1" placeholder="0" value="<?= $pesos_in('base_entregada') ?>"></div></div>
-                <div class="fv-m"><label for="f_gastos">Gastos</label><div class="fv-pesos-in"><b class="fv-signo">−</b><span>$</span><input type="number" class="fv-pesos" id="f_gastos" name="gastos" min="0" step="1" placeholder="0" value="<?= $pesos_in('gastos') ?>"></div></div>
-                <div class="fv-res"><span>Base devuelta</span><strong id="fv-base-dev">$ 0</strong></div>
+            <?php foreach ($dinero as $fecha_d => $dn): $k_d = $h($fecha_d); ?>
+            <div class="fv-dia" data-fecha="<?= $k_d ?>">
+              <div class="fv-dia-tit"><i class="bi bi-calendar-event"></i> Venta del <?= $h(date('d/m/Y', strtotime($fecha_d))) ?></div>
+              <div class="fv-caja">
+                <div class="fv-card">
+                  <div class="fv-card-tit"><i class="bi bi-wallet2"></i> Base de caja</div>
+                  <div class="fv-m"><label>Base entregada</label><div class="fv-pesos-in"><span>$</span><input type="number" class="fv-pesos fv-d-base" name="dinero[<?= $k_d ?>][base_entregada]" min="0" step="1" placeholder="0" value="<?= $din_in($dn['base_entregada']) ?>"></div></div>
+                  <div class="fv-m"><label>Gastos</label><div class="fv-pesos-in"><b class="fv-signo">−</b><span>$</span><input type="number" class="fv-pesos fv-d-gastos" name="dinero[<?= $k_d ?>][gastos]" min="0" step="1" placeholder="0" value="<?= $din_in($dn['gastos']) ?>"></div></div>
+                  <div class="fv-res"><span>Base devuelta</span><strong class="fv-d-basedev">$ 0</strong></div>
+                </div>
+                <div class="fv-card">
+                  <div class="fv-card-tit"><i class="bi bi-cash-coin"></i> Recaudo de la venta</div>
+                  <div class="fv-m"><label>Efectivo</label><div class="fv-pesos-in"><span>$</span><input type="number" class="fv-pesos fv-d-rec" name="dinero[<?= $k_d ?>][efectivo]" min="0" step="1" placeholder="0" value="<?= $din_in($dn['efectivo']) ?>"></div></div>
+                  <div class="fv-m"><label>QR (Bre-B)</label><div class="fv-pesos-in"><b class="fv-signo">+</b><span>$</span><input type="number" class="fv-pesos fv-d-rec" name="dinero[<?= $k_d ?>][breb]" min="0" step="1" placeholder="0" value="<?= $din_in($dn['breb']) ?>"></div></div>
+                  <div class="fv-m"><label>Datáfono</label><div class="fv-pesos-in"><b class="fv-signo">+</b><span>$</span><input type="number" class="fv-pesos fv-d-rec" name="dinero[<?= $k_d ?>][datafono]" min="0" step="1" placeholder="0" value="<?= $din_in($dn['datafono']) ?>"></div></div>
+                  <div class="fv-res"><span>Recaudo del día</span><strong class="fv-d-suma">$ 0</strong></div>
+                </div>
               </div>
-              <div class="fv-card">
-                <div class="fv-card-tit"><i class="bi bi-cash-coin"></i> Recaudo de la venta</div>
-                <div class="fv-m"><label for="f_efectivo">Efectivo</label><div class="fv-pesos-in"><span>$</span><input type="number" class="fv-pesos" id="f_efectivo" name="efectivo" min="0" step="1" placeholder="0" value="<?= $pesos_in('efectivo') ?>"></div></div>
-                <div class="fv-m"><label for="f_breb">QR (Bre-B)</label><div class="fv-pesos-in"><b class="fv-signo">+</b><span>$</span><input type="number" class="fv-pesos" id="f_breb" name="breb" min="0" step="1" placeholder="0" value="<?= $pesos_in('breb') ?>"></div></div>
-                <div class="fv-m"><label for="f_datafono">Datáfono</label><div class="fv-pesos-in"><b class="fv-signo">+</b><span>$</span><input type="number" class="fv-pesos" id="f_datafono" name="datafono" min="0" step="1" placeholder="0" value="<?= $pesos_in('datafono') ?>"></div></div>
-                <div class="fv-res"><span>Suma total</span><strong id="fv-suma">$ 0</strong></div>
-              </div>
-              <div class="fv-card">
-                <div class="fv-card-tit"><i class="bi bi-calculator"></i> Cuadre</div>
-                <div class="fv-res"><span>Total venta</span><strong id="fv-total-venta"><?= $pesos($cerrado ? $f['total_venta'] : $cp['gran_total']) ?></strong></div>
-                <div class="fv-res"><span>Suma total recaudada</span><strong id="fv-suma2">$ 0</strong></div>
-                <div class="fv-resumen-dif" id="fv-dif-box" style="border:1px solid var(--fv-borde);border-radius:12px;padding:10px 14px;"><span style="display:block;font-size:.7rem;font-weight:800;text-transform:uppercase;color:var(--fv-gris);">Diferencia</span><strong id="fv-dif" style="font-size:1.2rem;">$ 0</strong> <small id="fv-dif-txt" style="color:#94a3b8;">Recaudo − total venta</small></div>
-              </div>
+            </div>
+            <?php endforeach; ?>
+            <div class="fv-resumen">
+              <div><span>Total venta</span><strong id="fv-total-venta"><?= $pesos($cerrado ? $f['total_venta'] : $cp['gran_total']) ?></strong><small>Juego de inventario</small></div>
+              <div><span>Suma total recaudada</span><strong id="fv-suma2">$ 0</strong><small><?= count($dinero) > 1 ? count($dinero) . ' fechas de venta' : 'Efectivo + QR + datáfono' ?></small></div>
+              <div class="fv-resumen-dif" id="fv-dif-box"><span>Diferencia</span><strong id="fv-dif">$ 0</strong><small id="fv-dif-txt">Recaudo − total venta</small></div>
+              <div><span>Base devuelta total</span><strong id="fv-base-dev">$ 0</strong><small>Base entregada − gastos</small></div>
             </div>
             <div class="fv-campo" style="margin-top:14px;"><label>Observaciones del cierre <span class="fv-req d-none" id="fv-cierre-req">* (justifica la diferencia)</span></label><textarea name="obs_cierre" rows="2" maxlength="2000"><?= $val('obs_cierre') ?></textarea></div>
             </fieldset>
@@ -1393,7 +1402,15 @@ $cabecera = function ($n, $extra = '') use ($pasos, $estado_paso, $hecho_por) {
       $('#fv-valor-inv').text(pesos(vi));
     }
     var total = Number($form.data('total')), base = num('[name="base_entregada"]'), gastos = num('[name="gastos"]');
-    var suma = num('[name="efectivo"]') + num('[name="datafono"]') + num('[name="breb"]'), dif = suma - total, cuadra = Math.round(dif) === 0;
+    var suma = num('[name="efectivo"]') + num('[name="datafono"]') + num('[name="breb"]');
+    // Dinero por fecha de venta (2026-12-04): cada día con su base devuelta y su recaudo; el cuadre suma todos.
+    $form.find('.fv-dia').each(function () {
+      var $d = $(this), b = Number($d.find('.fv-d-base').val()) || 0, g = Number($d.find('.fv-d-gastos').val()) || 0, r = 0;
+      $d.find('.fv-d-rec').each(function () { r += Number($(this).val()) || 0; });
+      $d.find('.fv-d-basedev').text(pesos(b - g)); $d.find('.fv-d-suma').text(pesos(r));
+      base += b; gastos += g; suma += r;
+    });
+    var dif = suma - total, cuadra = Math.round(dif) === 0;
     $('#fv-base-dev').text(pesos(base - gastos));
     $('#fv-suma, #fv-suma2').text(pesos(suma));
     $('#fv-dif').text(pesos(dif));

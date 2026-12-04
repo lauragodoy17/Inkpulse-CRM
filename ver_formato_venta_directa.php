@@ -374,7 +374,33 @@ $pend = fn($ok) => $ok ? '' : '<div class="fx-th-pend fx-noprint">Pendiente</div
         </div>
 <?php endif; /* fin tabla por grado / tabla anterior */ ?>
 
-        <?php /* Sin datos de la operación ni cierre de dinero (2026-11-30, la usuaria): solo las firmas de bodega. */ if (!$sin_bodega): ?>
+        <?php /* Cierre de dinero por fecha de venta (2026-12-04, la usuaria): con el formato cerrado se ve la base de caja y el
+             recaudo de cada fecha (fvd_dinero_por_fecha), los totales y el cuadre contra el total de venta. */
+        if ($f['etapa'] >= FVD_ETAPA_CERRADO): $dinero = fvd_dinero_por_fecha($bdd, $f);
+          $td = array_fill_keys(['base_entregada', 'gastos', 'base_devuelta', 'efectivo', 'breb', 'datafono', 'suma'], 0.0);
+          foreach ($dinero as $dn) foreach ($td as $k => $_) $td[$k] += $dn[$k];
+          $dif_d = $td['suma'] - (float)$f['total_venta']; ?>
+        <p class="fx-sec">Cierre de dinero por fecha de venta</p>
+        <div class="table-responsive">
+          <table class="fx-tabla">
+            <thead><tr><th>Fecha de venta</th><th>Base entregada</th><th>Gastos</th><th>Base devuelta</th><th>Efectivo</th><th>QR (Bre-B)</th><th>Datáfono</th><th>Recaudo del día</th></tr></thead>
+            <tbody>
+              <?php foreach ($dinero as $fecha_d => $dn): ?>
+              <tr><td class="c"><?= $h(date('d/m/Y', strtotime($fecha_d))) ?></td><td class="r"><?= $pesos($dn['base_entregada']) ?></td><td class="r"><?= $pesos($dn['gastos']) ?></td><td class="r"><?= $pesos($dn['base_devuelta']) ?></td>
+                <td class="r"><?= $pesos($dn['efectivo']) ?></td><td class="r"><?= $pesos($dn['breb']) ?></td><td class="r"><?= $pesos($dn['datafono']) ?></td><td class="r"><b><?= $pesos($dn['suma']) ?></b></td></tr>
+              <?php endforeach; ?>
+            </tbody>
+            <tfoot>
+              <tr><td class="c">TOTAL</td><td class="r"><?= $pesos($td['base_entregada']) ?></td><td class="r"><?= $pesos($td['gastos']) ?></td><td class="r"><?= $pesos($td['base_devuelta']) ?></td><td class="r"><?= $pesos($td['efectivo']) ?></td><td class="r"><?= $pesos($td['breb']) ?></td><td class="r"><?= $pesos($td['datafono']) ?></td><td class="r"><?= $pesos($td['suma']) ?></td></tr>
+              <tr><td colspan="7" class="r">Total venta</td><td class="r"><?= $pesos($f['total_venta']) ?></td></tr>
+              <tr><td colspan="7" class="r">Suma total recaudada</td><td class="r"><?= $pesos($td['suma']) ?></td></tr>
+              <tr><td colspan="7" class="r">Diferencia (recaudo − total venta)</td><td class="r" style="color:<?= round($dif_d) == 0 ? '#15803d' : '#dc2626' ?>;"><?= $pesos($dif_d) ?></td></tr>
+            </tfoot>
+          </table>
+        </div>
+        <?php endif; ?>
+
+        <?php /* Sin datos de la operación (2026-11-30, la usuaria): solo las firmas de bodega (formatos no automáticos). */ if (!$sin_bodega): ?>
         <div class="fx-caja">
           <table class="fx-firmas">
             <tr><td>Firma aux. bodega que entrega<?= $firma('entrega_aux') ?></td></tr>
@@ -384,7 +410,7 @@ $pend = fn($ok) => $ok ? '' : '<div class="fx-th-pend fx-noprint">Pendiente</div
         </div>
         <?php endif; ?>
 
-        <div class="fx-obs"><div>Observaciones</div><div><?= $h($f['observaciones']) ?><?= $f['obs_recepcion'] && !$sin_bodega ? "\n\nRecepción en bodega: " . $h($f['obs_recepcion']) : '' ?></div></div>
+        <div class="fx-obs"><div>Observaciones</div><div><?= $h($f['observaciones']) ?><?= $f['obs_recepcion'] && !$sin_bodega ? "\n\nRecepción en bodega: " . $h($f['obs_recepcion']) : '' ?><?= trim((string)$f['obs_cierre']) !== '' ? "\n\nCierre de dinero: " . $h($f['obs_cierre']) : '' ?></div></div>
         <?php /* Historial de etapas: ya no se muestra en el formato (2026-11-19, la usuaria). */ ?>
 <?php endif; ?>
         <div class="fx-pie"><span><?= $h(fvd_numero($f['consecutivo'])) ?> · <?= $h($f['colegio']) ?></span><span>Impreso el <?= date('d/m/Y g:i A') ?> por <?= $h($impreso_por ?: '—') ?></span></div>

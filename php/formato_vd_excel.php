@@ -294,39 +294,48 @@ $hoja->getStyle("A$cab:$ult$fila")->applyFromArray($borde);
 $fila += 2;
 }
 
-// Cierre de dinero (2026-12-04, la usuaria): el mismo cuadro de la pantalla. Base de caja (A:B), recaudo de la venta
-// (C:D) y cuadre (E hasta la última columna), con fórmulas para la base devuelta, la suma y la diferencia.
+// Cierre de dinero por fecha de venta (2026-12-04, la usuaria): una fila por fecha con base de caja (base entregada, gastos,
+// base devuelta) y recaudo (efectivo, QR, datáfono, recaudo del día), la fila de totales y el cuadre contra el total de venta.
 if ($recibido) {
-    $seccion($fila, 'Cierre de dinero');
+    $dinero = fvd_dinero_por_fecha($bdd, $f);
+    $seccion($fila, 'Cierre de dinero por fecha de venta', 'A', max($ult, 'H'));
     $fila++;
-    $antes = chr(ord($ult) - 1);
-    $hoja->setCellValue("A$fila", 'Base de caja'); $hoja->mergeCells("A$fila:B$fila");
-    $hoja->setCellValue("C$fila", 'Recaudo de la venta'); $hoja->mergeCells("C$fila:D$fila");
-    $hoja->setCellValue("E$fila", 'Cuadre'); $hoja->mergeCells("E$fila:$ult$fila");
-    $hoja->getStyle("A$fila:$ult$fila")->getFont()->setBold(true)->getColor()->setRGB('FFFFFF');
-    $relleno("A$fila:$ult$fila", '1F3864');
+    $colsD = ['A' => 'Fecha de venta', 'B' => 'Base entregada', 'C' => 'Gastos', 'D' => 'Base devuelta', 'E' => 'Efectivo', 'F' => 'QR (Bre-B)', 'G' => 'Datáfono', 'H' => 'Recaudo del día'];
+    foreach ($colsD as $c => $t) $hoja->setCellValue("$c$fila", $t);
+    $hoja->getStyle("A$fila:H$fila")->getFont()->setBold(true)->getColor()->setRGB('FFFFFF');
+    $hoja->getStyle("A$fila:H$fila")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER)->setWrapText(true);
+    $relleno("A$fila:H$fila", '1F3864');
     $cabD = $fila;
-    $r1 = $fila + 1; $r2 = $fila + 2; $r3 = $fila + 3; $r4 = $fila + 4;
-    $filasD = [
-        $r1 => ['Base entregada', (float)$f['base_entregada'], 'Efectivo', (float)$f['efectivo'], 'Total venta', (float)$f['total_venta']],
-        $r2 => ['Gastos', (float)$f['gastos'], 'QR (Bre-B)', (float)$f['breb'], 'Suma total recaudada', "=D$r4"],
-        $r3 => ['Base devuelta', "=B$r1-B$r2", 'Datáfono', (float)$f['datafono'], 'Diferencia (recaudo − total venta)', "=D$r4-$ult$r1"],
-        $r4 => ['', '', 'Suma total', "=SUM(D$r1:D$r3)", '', ''],
-    ];
-    foreach ($filasD as $r => $d) {
-        $hoja->setCellValue("A$r", $d[0]); if ($d[1] !== '') $hoja->setCellValue("B$r", $d[1]);
-        $hoja->setCellValue("C$r", $d[2]); $hoja->setCellValue("D$r", $d[3]);
-        $hoja->setCellValue("E$r", $d[4]); if ($d[5] !== '') $hoja->setCellValue("$ult$r", $d[5]);
-        if ($ult !== 'F') $hoja->mergeCells("E$r:$antes$r");
+    $fila++;
+    $iniD = $fila;
+    foreach ($dinero as $fecha_d => $dn) {
+        $texto("A$fila", date('d/m/Y', strtotime($fecha_d)));
+        $hoja->fromArray([$dn['base_entregada'], $dn['gastos']], null, "B$fila", true);
+        $hoja->setCellValue("D$fila", "=B$fila-C$fila");
+        $hoja->fromArray([$dn['efectivo'], $dn['breb'], $dn['datafono']], null, "E$fila", true);
+        $hoja->setCellValue("H$fila", "=SUM(E$fila:G$fila)");
+        $fila++;
     }
-    foreach (["A$r3:B$r3", "C$r4:D$r4", "E$r3:$ult$r3"] as $rg) $hoja->getStyle($rg)->getFont()->setBold(true);
-    $hoja->getStyle("B$r1:B$r4")->getNumberFormat()->setFormatCode($PESOS);
-    $hoja->getStyle("D$r1:D$r4")->getNumberFormat()->setFormatCode($PESOS);
-    $hoja->getStyle("$ult$r1:$ult$r4")->getNumberFormat()->setFormatCode($PESOS);
-    $relleno("C$r4:D$r4", 'EFF6FF');
-    $relleno("E$r3:$ult$r3", round((float)$f['diferencia']) == 0 ? 'DCFCE7' : 'FEE2E2');
-    $hoja->getStyle("A$cabD:$ult$r4")->applyFromArray($borde);
-    $fila = $r4 + 2;
+    $finD = $fila - 1;
+    $hoja->setCellValue("A$fila", 'TOTAL');
+    foreach (['B', 'C', 'D', 'E', 'F', 'G', 'H'] as $c) $hoja->setCellValue("$c$fila", "=SUM($c$iniD:$c$finD)");
+    $hoja->getStyle("A$fila:H$fila")->getFont()->setBold(true);
+    $relleno("A$fila:H$fila", 'EFF6FF');
+    $totD = $fila;
+    $fila++;
+    // Cuadre
+    $cuadre = [['Total venta', (float)$f['total_venta']], ['Suma total recaudada', "=H$totD"], ['Diferencia (recaudo − total venta)', '=H' . $totD . '-H' . ($fila)]];
+    foreach ($cuadre as $i => $cq) {
+        $hoja->setCellValue("E$fila", $cq[0]); $hoja->mergeCells("E$fila:G$fila");
+        $hoja->setCellValue("H$fila", $cq[1]);
+        $hoja->getStyle("E$fila")->getFont()->setBold(true);
+        if ($i === 2) $relleno("E$fila:H$fila", round((float)$f['diferencia']) == 0 ? 'DCFCE7' : 'FEE2E2');
+        $fila++;
+    }
+    $hoja->getStyle("B$iniD:H" . ($fila - 1))->getNumberFormat()->setFormatCode($PESOS);
+    $hoja->getStyle("A$iniD:A$totD")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+    $hoja->getStyle("A$cabD:H" . ($fila - 1))->applyFromArray($borde);
+    $fila++;
 }
 
 // Observaciones (con las del cierre de dinero, 2026-12-04)
