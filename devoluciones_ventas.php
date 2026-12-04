@@ -416,7 +416,7 @@ $tipo_inicial = isset($_GET['tipo']) ? dvv_tipo_devolucion((string)$_GET['tipo']
         + (CORTE ? ': no tiene nada remisionado para el corte.' : ': se cargó lo solicitado en el CRM.') + '</div>';
     }
     if (p.cierre) h += p.cierre.tipo === 'vd'
-      ? '<div class="dm-sub" style="margin-top:8px;">Cerrado con sus ' + MAX_DEVOL_VD + ' devoluciones de venta directa (' + lnksDevol(p.cierre.ids) + '): en venta directa se registran máximo ' + MAX_DEVOL_VD + ' devoluciones por pedido (si se anula una, el pedido se vuelve a abrir).</div>'
+      ? '<div class="dm-sub" style="margin-top:8px;">Cerrado con su devolución de venta directa (' + lnksDevol(p.cierre.ids) + '): en venta directa se registra una sola devolución por pedido (si se anula, el pedido se vuelve a abrir).</div>'
       : '<div class="dm-sub" style="margin-top:8px;">Cerrado con la <a href="devolucion_colegio.php?id_pedido=' + p.cierre.id + '" target="_blank">legalización completa #' + p.cierre.id + '</a>: no suma disponible.</div>';
     return h + '</div>';
   }
@@ -424,7 +424,7 @@ $tipo_inicial = isset($_GET['tipo']) ? dvv_tipo_devolucion((string)$_GET['tipo']
   // ── Venta directa (colegio con canal Venta directa - Eureka, 2026-11-10): primero se eligen las remisiones /
   // facturas a devolver; con ellas se devuelven paquetes completos y libros sueltos (dvv_vd_estructura). ──
   var SEL_DOCS = null; // documentos elegidos (ids de WO o 'crm:v210') de la última consulta
-  // Venta directa: máximo de devoluciones por pedido (DVV_MAX_DEVOL_VD); la segunda solo con lo que quedó sin devolver.
+  // Venta directa: una sola devolución por pedido (DVV_MAX_DEVOL_VD = 1, 2026-12-04).
   var MAX_DEVOL_VD = <?= (int)DVV_MAX_DEVOL_VD ?>, VD_N_PREVIAS = 0;
   function lnksDevol(ids) {
     return (ids || []).map(function (id) { return '<a href="devolucion_colegio.php?id_pedido=' + id + '" target="_blank">#' + id + '</a>'; }).join(', ');
@@ -793,7 +793,9 @@ $tipo_inicial = isset($_GET['tipo']) ? dvv_tipo_devolucion((string)$_GET['tipo']
     if ($mal.length) { inkToast('Revisa los paquetes abiertos: cada libro vendido necesita su precio y el descuento va de 0 a 100 (máx. 2 decimales).', 'error'); $mal.first().focus(); return; }
     var abiertos = 0; $('.vd-ab-n').each(function () { abiertos += parseInt($(this).val(), 10) || 0; });
     var paqs = 0; $('#dm-form-vd .vd-n[data-paq]').each(function () { paqs += parseInt($(this).val(), 10) || 0; });
-    inkConfirm({ type: 'info', title: '¿Registrar la devolución?', text: 'Se registrará una devolución de ' + total + ' libro(s)' + (paqs ? ' (' + paqs + ' paquete(s) completo(s) incluidos)' : '') + (abiertos ? ', con ' + abiertos + ' paquete(s) abierto(s) cuyos demás libros se venden sueltos a los precios puestos,' : '') + ' de las remisiones elegidas. ' + (VD_N_PREVIAS + 1 >= MAX_DEVOL_VD
+    inkConfirm({ type: 'info', title: '¿Registrar la devolución?', text: 'Se registrará una devolución de ' + total + ' libro(s)' + (paqs ? ' (' + paqs + ' paquete(s) completo(s) incluidos)' : '') + (abiertos ? ', con ' + abiertos + ' paquete(s) abierto(s) cuyos demás libros se venden sueltos a los precios puestos,' : '') + ' de las remisiones elegidas. ' + (MAX_DEVOL_VD <= 1
+      ? 'En venta directa se registra una sola devolución por pedido: se genera el formato de venta directa y los pedidos quedan cerrados.'
+      : VD_N_PREVIAS + 1 >= MAX_DEVOL_VD
       ? 'En venta directa es la ÚLTIMA devolución (' + MAX_DEVOL_VD + ' de ' + MAX_DEVOL_VD + '): sus unidades se descuentan en el formato de venta directa de la primera (bajan las vendidas y el total) y los pedidos quedan cerrados.'
       : 'En venta directa es la devolución ' + (VD_N_PREVIAS + 1) + ' de ' + MAX_DEVOL_VD + ': se genera el formato de venta directa y después podrás registrar otra solo con las unidades que queden sin devolver (se descontará en ese mismo formato).'), btnOk: 'Registrar' }, function () {
       $('#vd-enviar').prop('disabled', true).html('<i class="bi bi-hourglass-split"></i> Guardando...');

@@ -119,7 +119,9 @@ $solo_cierre = $f && $f['automatico'] && $activo && $etapa < FVD_ETAPA_CERRADO;
 // Vista de novedades (2026-11-30, la usuaria): ?vista=novedades muestra solo el cierre de dinero y las novedades (pedido de
 // faltantes y Excel adjuntos), sin los pasos anteriores ni el historial. Un formato CERRADO abre siempre así; ?vista=completo
 // muestra todos los pasos.
-$vista_nov = $f && (($_GET['vista'] ?? '') === 'novedades' || ($etapa >= FVD_ETAPA_CERRADO && ($_GET['vista'] ?? '') !== 'completo'));
+// Novedades solo con el formato cerrado (2026-12-04, la usuaria): mientras se hace el cierre no aparecen.
+$con_novedades = $f && !$f['reservado'] && $f['activo'] && $etapa >= FVD_ETAPA_CERRADO;
+$vista_nov = $con_novedades && ($_GET['vista'] ?? '') !== 'completo';
 $url_nov = $f ? 'formato_venta_directa.php?id=' . (int)$f['id'] . '&vista=novedades#fv-novedades' : '';
 
 // Pasos de pantalla: [n, título, etapa en la que se diligencia, etapa con la que queda completo].
@@ -376,6 +378,7 @@ $cabecera = function ($n, $extra = '') use ($pasos, $estado_paso, $hecho_por) {
     .fv-cp th.fv-cl-gi { border-top-right-radius:10px; }
     .fv-modal { position:fixed; inset:0; background:rgba(15,23,42,.5); z-index:9980; display:none; align-items:center; justify-content:center; padding:16px; }
     .fv-modal > form { background:#fff; border-radius:14px; padding:22px; width:440px; max-width:100%; }
+    .fv-caja-3 { grid-template-columns:repeat(3,1fr); }
     @media (max-width:992px) { .fv-caja { grid-template-columns:1fr; } .fv-resumen { grid-template-columns:1fr 1fr; } .fv-quien { margin-left:0; width:100%; } }
   </style>
 </head>
@@ -399,7 +402,7 @@ $cabecera = function ($n, $extra = '') use ($pasos, $estado_paso, $hecho_por) {
           <a href="formatos_venta_directa.php"><i class="bi bi-list-ul"></i> Formatos</a>
           <?php if (!$solo_cierre): ?><a href="ver_formato_venta_directa.php?id=<?= (int)$f['id'] ?>" target="_blank"><i class="bi bi-printer"></i> Imprimir formato completo</a><?php endif; ?>
           <?php if ($f['legalizacion']): foreach ($f['legalizacion']['ids'] as $id_dev_l): ?><a href="devolucion_colegio.php?id_pedido=<?= (int)$id_dev_l ?>"><i class="bi bi-arrow-return-left"></i> Devolución #<?= (int)$id_dev_l ?></a><?php endforeach; endif; ?>
-          <?php if ($activo && !$f['reservado']): /* pedido de faltantes y Excel adjuntos, también con el formato cerrado (2026-11-30) */ ?><a href="<?= $h($url_nov) ?>"><i class="bi bi-exclamation-diamond"></i> Novedades</a><?php endif; ?>
+          <?php if ($con_novedades): /* pedido de faltantes y Excel adjuntos, solo con el formato cerrado (2026-12-04) */ ?><a href="<?= $h($url_nov) ?>"><i class="bi bi-exclamation-diamond"></i> Novedades</a><?php endif; ?>
           <?php if ($f['anulable']): ?><button type="button" id="fv-anular"><i class="bi bi-x-octagon"></i> Anular formato</button><?php endif; ?>
         </div>
         <?php endif; ?>
@@ -818,9 +821,9 @@ $cabecera = function ($n, $extra = '') use ($pasos, $estado_paso, $hecho_por) {
       <div class="fv-sec <?= $e6 ?>">
         <?php $cabecera(6); ?>
         <?php if ($e6 === 'bloqueado'): ?><div class="fv-lock"><?= $bloqueo_txt[6] ?></div>
-        <?php else: $cerrado = $e6 === 'hecho'; ?>
+        <?php else: $cerrado = $e6 === 'hecho'; $cp = $cl ? fvdl_todo_suelto($bdd, $f, $cl_filas) : null; ?>
         <div class="fv-sec-body">
-          <form method="POST" action="php/formato_vd_guardar.php" id="fv-form-6" autocomplete="off" data-total="<?= (float)($cl ? $cl['gran_total'] : $f['total_venta']) ?>">
+          <form method="POST" action="php/formato_vd_guardar.php" id="fv-form-6" autocomplete="off" data-total="<?= (float)($cp && !$cerrado ? $cp['gran_total'] : $f['total_venta']) ?>">
             <input type="hidden" name="id" value="<?= (int)$f['id'] ?>">
             <div class="fv-sub">Ventas</div>
             <?php
@@ -834,12 +837,11 @@ $cabecera = function ($n, $extra = '') use ($pasos, $estado_paso, $hecho_por) {
             <?php if ($cl): /* ── Cierre a precio de venta a padre (2026-11-30, la usuaria): solo el bloque "Juego de inventario",
                  sin editar; cada libro vendido se cobra suelto a su precio de venta a padre y el paquete muestra su precio como
                  referencia. Cada columna lleva sus documentos: pedidos, remisiones de WO y devoluciones. ── */
-              $cp = fvdl_todo_suelto($bdd, $f, $cl_filas);
               $dc = fvd_documentos_columnas($bdd, $f);
               $varios_ped = count($dc['pedidos']) > 1;
               $cp_tot = ['sol' => 0, 'rem' => 0, 'dev' => 0, 'vend' => 0];
               foreach ($cp['filas'] as $r) { $cp_tot['sol'] += (int)$r['solicitado']; $cp_tot['rem'] += (int)$r['remisionado']; $cp_tot['dev'] += (int)$r['devuelto']; $cp_tot['vend'] += (int)$r['vendido']; } ?>
-            <div class="fv-v-ayuda"><i class="bi bi-info-circle"></i><div>Juego de inventario del formato: <strong>Vendido</strong> = Remisionado − Devuelto. Cada libro vendido se cobra a su <strong>precio de venta a padre</strong> de la adopción del colegio; el paquete muestra su precio de la adopción como referencia. Esta tabla no se edita: los precios se cambian en Adopciones. <span class="fv-cl-amarillo">En amarillo</span> = remisionado por debajo de lo solicitado.</div></div>
+            <div class="fv-v-ayuda"><i class="bi bi-info-circle"></i><div>Juego de inventario del formato: <strong>Vendido</strong> = Remisionado − Devuelto. Los <strong>paquetes completos</strong> vendidos se cobran a su precio de la adopción (paquetes × precio del paquete; el libro con menos vendidos manda) y lo que sobra de cada libro se cobra suelto a su <strong>precio de venta a padre</strong>. Esta tabla no se edita: los precios se cambian en Adopciones. <span class="fv-cl-amarillo">En amarillo</span> = remisionado por debajo de lo solicitado.</div></div>
             <?php if ($cerrado && round((float)$f['total_venta']) != round((float)$cp['gran_total'])): ?>
             <div class="fv-aviso" style="margin-bottom:10px;"><i class="bi bi-info-circle"></i> Este formato se cerró con otro cálculo por un total de <strong><?= $pesos($f['total_venta']) ?></strong>. La tabla muestra lo vendido a precio de venta a padre de hoy.</div>
             <?php endif; ?>
@@ -869,10 +871,11 @@ $cabecera = function ($n, $extra = '') use ($pasos, $estado_paso, $hecho_por) {
                   </tr>
                   <?php foreach ($g['paquetes'] as $p): ?>
                   <tr class="fv-cl-paq">
-                    <td colspan="5"><div class="fv-paq"><i class="bi bi-box-seam"></i> <strong><?= $h($p['paquete']) ?></strong></div>
+                    <td colspan="4"><div class="fv-paq"><i class="bi bi-box-seam"></i> <strong><?= $h($p['paquete']) ?></strong></div>
                       <div class="fv-cl-hint">Lleva: <?= $h(implode(', ', array_column($p['libros'], 'nombre'))) ?></div></td>
+                    <td class="c"><strong><?= (int)$p['kits'] ?></strong><div class="fv-cl-hint">paquete<?= (int)$p['kits'] === 1 ? '' : 's' ?></div></td>
                     <td class="r"><?= (float)$p['precio_adopcion'] > 0 ? $pesos($p['precio_adopcion']) : '<span class="fv-sinprecio">Sin precio</span>' ?><div class="fv-cl-hint">Precio del paquete</div></td>
-                    <td class="r fv-det">Referencia</td>
+                    <td class="r"><strong><?= $pesos($p['total']) ?></strong><?php if ((int)$p['kits'] > 0): ?><div class="fv-cl-hint"><?= (int)$p['kits'] ?> × <?= $h($pesos($p['precio_adopcion'])) ?></div><?php endif; ?></td>
                   </tr>
                   <?php endforeach; ?>
                   <?php foreach ($g['filas'] as $r): ?>
@@ -881,8 +884,8 @@ $cabecera = function ($n, $extra = '') use ($pasos, $estado_paso, $hecho_por) {
                     <td class="c"><?= (int)$r['solicitado'] ?></td>
                     <td class="c fv-cl-rem<?= $r['faltante'] ? ' falta' : '' ?>"><?= (int)$r['remisionado'] ?></td>
                     <td class="c"><?= (int)$r['devuelto'] ?></td>
-                    <td class="c"><strong><?= (int)$r['vendido'] ?></strong></td>
-                    <td class="r"><?= (float)$r['precio_suelto'] > 0 ? $pesos($r['precio_suelto']) : '<span class="fv-sinprecio"><i class="bi bi-exclamation-triangle"></i> Sin precio</span>' ?></td>
+                    <td class="c"><strong><?= (int)$r['vendido'] ?></strong><?php if ((int)$r['en_kit'] > 0): ?><div class="fv-cl-hint"><?= (int)$r['en_kit'] ?> en paquete · <?= (int)$r['suelto_ef'] ?> suelto<?= (int)$r['suelto_ef'] === 1 ? '' : 's' ?></div><?php endif; ?></td>
+                    <td class="r"><?= (float)$r['precio_suelto'] > 0 ? $pesos($r['precio_suelto']) : ((int)$r['suelto_ef'] > 0 ? '<span class="fv-sinprecio"><i class="bi bi-exclamation-triangle"></i> Sin precio</span>' : '—') ?></td>
                     <td class="r"><?= $pesos($r['total_suelto']) ?></td>
                   </tr>
                   <?php endforeach; ?>
@@ -896,9 +899,37 @@ $cabecera = function ($n, $extra = '') use ($pasos, $estado_paso, $hecho_por) {
             <?php if ($cp['sin_precio']): ?>
             <div class="fv-aviso err" style="margin-top:12px;"><i class="bi bi-exclamation-triangle"></i> Falta el precio de venta a padre de: <?= $h(implode(', ', $cp['sin_precio'])) ?>. Configúralo en Adopciones del colegio para poder cerrar.</div>
             <?php endif; ?>
+            <?php /* Recaudo de la venta (2026-12-04, la usuaria): vuelve el cuadro de efectivo, QR y datáfono (fvd_cerrar_padre). */ ?>
+            <div class="fv-sub">Dinero</div>
+            <fieldset <?= $cerrado || !$activo ? 'disabled' : '' ?> style="border:0;padding:0;margin:0;min-width:0;">
+            <div class="fv-caja fv-caja-3">
+              <div class="fv-card">
+                <?php /* Base de caja (2026-12-04, la usuaria): base entregada − gastos = base devuelta. */ ?>
+                <div class="fv-card-tit"><i class="bi bi-wallet2"></i> Base de caja</div>
+                <div class="fv-m"><label for="f_base_entregada">Base entregada</label><div class="fv-pesos-in"><span>$</span><input type="number" class="fv-pesos" id="f_base_entregada" name="base_entregada" min="0" step="1" placeholder="0" value="<?= $pesos_in('base_entregada') ?>"></div></div>
+                <div class="fv-m"><label for="f_gastos">Gastos</label><div class="fv-pesos-in"><b class="fv-signo">−</b><span>$</span><input type="number" class="fv-pesos" id="f_gastos" name="gastos" min="0" step="1" placeholder="0" value="<?= $pesos_in('gastos') ?>"></div></div>
+                <div class="fv-res"><span>Base devuelta</span><strong id="fv-base-dev">$ 0</strong></div>
+              </div>
+              <div class="fv-card">
+                <div class="fv-card-tit"><i class="bi bi-cash-coin"></i> Recaudo de la venta</div>
+                <div class="fv-m"><label for="f_efectivo">Efectivo</label><div class="fv-pesos-in"><span>$</span><input type="number" class="fv-pesos" id="f_efectivo" name="efectivo" min="0" step="1" placeholder="0" value="<?= $pesos_in('efectivo') ?>"></div></div>
+                <div class="fv-m"><label for="f_breb">QR (Bre-B)</label><div class="fv-pesos-in"><b class="fv-signo">+</b><span>$</span><input type="number" class="fv-pesos" id="f_breb" name="breb" min="0" step="1" placeholder="0" value="<?= $pesos_in('breb') ?>"></div></div>
+                <div class="fv-m"><label for="f_datafono">Datáfono</label><div class="fv-pesos-in"><b class="fv-signo">+</b><span>$</span><input type="number" class="fv-pesos" id="f_datafono" name="datafono" min="0" step="1" placeholder="0" value="<?= $pesos_in('datafono') ?>"></div></div>
+                <div class="fv-res"><span>Suma total</span><strong id="fv-suma">$ 0</strong></div>
+              </div>
+              <div class="fv-card">
+                <div class="fv-card-tit"><i class="bi bi-calculator"></i> Cuadre</div>
+                <div class="fv-res"><span>Total venta</span><strong id="fv-total-venta"><?= $pesos($cerrado ? $f['total_venta'] : $cp['gran_total']) ?></strong></div>
+                <div class="fv-res"><span>Suma total recaudada</span><strong id="fv-suma2">$ 0</strong></div>
+                <div class="fv-resumen-dif" id="fv-dif-box" style="border:1px solid var(--fv-borde);border-radius:12px;padding:10px 14px;"><span style="display:block;font-size:.7rem;font-weight:800;text-transform:uppercase;color:var(--fv-gris);">Diferencia</span><strong id="fv-dif" style="font-size:1.2rem;">$ 0</strong> <small id="fv-dif-txt" style="color:#94a3b8;">Recaudo − total venta</small></div>
+              </div>
+            </div>
+            <div class="fv-campo" style="margin-top:14px;"><label>Observaciones del cierre <span class="fv-req d-none" id="fv-cierre-req">* (justifica la diferencia)</span></label><textarea name="obs_cierre" rows="2" maxlength="2000"><?= $val('obs_cierre') ?></textarea></div>
+            </fieldset>
             <?php if (!$cerrado && $activo): ?>
             <div class="fv-acc">
-              <button type="submit" name="accion" value="cierre_padre" class="fv-btn fv-btn-ok" <?= $cp['sin_precio'] ? 'disabled' : '' ?> data-confirmar="Se cierra el formato con un total de <?= $h($pesos($cp['gran_total'])) ?> (lo vendido a precio de venta a padre). Después no se puede modificar."><i class="bi bi-lock"></i> Confirmar cierre</button>
+              <button type="submit" name="accion" value="recaudo_guardar" class="fv-btn fv-btn-light" formnovalidate><i class="bi bi-save"></i> Guardar</button>
+              <button type="submit" name="accion" value="cierre_padre" class="fv-btn fv-btn-ok" <?= $cp['sin_precio'] ? 'disabled' : '' ?> data-confirmar="Se cierra el formato con un total de <?= $h($pesos($cp['gran_total'])) ?>. Después no se puede modificar."><i class="bi bi-lock"></i> Confirmar cierre</button>
             </div>
             <?php endif; ?>
             <?php else: ?>
@@ -959,7 +990,7 @@ $cabecera = function ($n, $extra = '') use ($pasos, $estado_paso, $hecho_por) {
       <?php endif; ?>
 
       <?php /* ───────────── Novedades (2026-11-30, la usuaria): pedido de faltantes y Excel adjuntos ───────────── */
-      if ($f && !$f['reservado']):
+      if ($con_novedades):
         $nv_falt = $cl_filas ? fvdn_faltantes($bdd, $f) : [];
         $nv_ped = fvdn_pedidos($bdd, $f['id']);
         $nv_adj = fvdn_adjuntos($bdd, $f['id']);
@@ -1402,7 +1433,7 @@ $cabecera = function ($n, $extra = '') use ($pasos, $estado_paso, $hecho_por) {
       });
     }
     if (!error && accion === 'dinero_cerrar' && ($form.data('cl-errores') || []).length) error = 'Revisa la tabla del cierre antes de cerrar: ' + $form.data('cl-errores')[0];
-    if (!error && accion === 'dinero_cerrar' && !$('#fv-cierre-req').hasClass('d-none') && !$.trim($('[name="obs_cierre"]').val())) error = 'El recaudo no cuadra con el total de venta: justifica la diferencia en las observaciones del cierre.';
+    if (!error && (accion === 'dinero_cerrar' || accion === 'cierre_padre') && !$('#fv-cierre-req').hasClass('d-none') && !$.trim($('[name="obs_cierre"]').val())) error = 'El recaudo no cuadra con el total de venta: justifica la diferencia en las observaciones del cierre.';
     if (!error && $b.is('[formnovalidate]') === false && !$form[0].checkValidity()) { $form[0].reportValidity(); return; }
     if (error) { inkToast(error, 'error'); return; }
     var enviar = function () {

@@ -49,10 +49,8 @@ $pesos = fn($v) => '$ ' . number_format((float)$v, 0, ',', '.');
     <div class="min-height-200px">
       <div class="page-header">
         <div class="row align-items-center">
-          <div class="col-md-8 col-sm-12"><div class="title"><h4>Formatos de venta directa</h4></div></div>
-          <div class="col-md-4 col-sm-12 text-md-right">
-            <a href="devoluciones_venta_directa.php" class="lm-btn-ver" style="padding:8px 14px;font-size:13px;"><i class="bi bi-plus-circle"></i> Nuevo formato</a>
-          </div>
+          <?php /* Sin botón "Nuevo formato" (2026-12-04, la usuaria): los formatos se generan con la devolución. */ ?>
+          <div class="col-12"><div class="title"><h4>Formatos de venta directa</h4></div></div>
         </div>
       </div>
 

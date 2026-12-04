@@ -7,8 +7,8 @@
  * entregado, "Recibido final", libros sueltos por curso, y "Datos de la operación" / "Cierre de dinero" lado a lado como
  * en la pantalla.
  * 2026-11-30 (la usuaria): como el cierre de formato_venta_directa.php: solo el juego de inventario (Solicitado, Remisionado,
- * Devuelto, Vendido) a precio de venta a padre, con los documentos de cada columna, y sin datos de la operación ni cierre
- * de dinero.
+ * Devuelto, Vendido) a precio de venta a padre, con los documentos de cada columna, y sin datos de la operación.
+ * 2026-12-04 (la usuaria): vuelve el cierre de dinero (base de caja, recaudo con efectivo, QR y datáfono, y cuadre).
  */
 require_once("aut.php");
 require_once("../conexion/bdd.php");
@@ -147,8 +147,8 @@ $seccion($fila, 'Inventario y ventas');
 $fila++;
 if ($cl) {
     // Juego de inventario a precio de venta a padre (2026-11-30, la usuaria), igual que la pantalla: A libro, B solicitado,
-    // C remisionado, D devuelto, E vendido, F precio venta padre, G total (E × F). Debajo de los títulos, los documentos de
-    // cada columna: pedidos, remisiones que WO tiene hoy en la OP del pedido y devoluciones. El paquete va como referencia.
+    // C remisionado, D devuelto, E vendido, F precio venta padre, G total (sueltos × F). Debajo de los títulos, los documentos
+    // de cada columna: pedidos, remisiones que WO tiene hoy en la OP del pedido y devoluciones. Cada paquete: paquetes × precio.
     $cp = fvdl_todo_suelto($bdd, $f, $cl_filas);
     $dc = fvd_documentos_columnas($bdd, $f);
     $varios_ped = count($dc['pedidos']) > 1;
@@ -183,20 +183,25 @@ if ($cl) {
         $relleno("A$fila:G$fila", $g['faltante'] ? 'FDE047' : 'E0E7FF');
         $fila++;
         foreach ($g['paquetes'] as $pq) {
-            // El paquete solo como referencia: su precio va en el texto, no en las columnas que se suman.
+            // Paquetes completos × precio del paquete (2026-12-04, la usuaria): F precio del paquete, G = paquetes × F. La
+            // columna E (vendido) queda vacía para no sumar los paquetes con los libros.
             $texto("A$fila", $pq['paquete'] . ' — lleva: ' . implode(', ', array_column($pq['libros'], 'nombre'))
-                . ' · Precio del paquete (referencia): ' . ((float)$pq['precio_adopcion'] > 0 ? '$ ' . number_format((float)$pq['precio_adopcion'], 0, ',', '.') : 'sin precio'));
+                . ' · ' . (int)$pq['kits'] . ' paquete' . ((int)$pq['kits'] === 1 ? '' : 's') . ' × precio del paquete');
             $hoja->getStyle("A$fila")->getAlignment()->setWrapText(true);
-            $hoja->mergeCells("A$fila:G$fila");
+            $hoja->mergeCells("A$fila:E$fila");
+            $hoja->setCellValue("F$fila", (float)$pq['precio_adopcion']);
+            $hoja->setCellValue("G$fila", '=' . (int)$pq['kits'] . "*F$fila");
             $hoja->getStyle("A$fila")->getFont()->setBold(true);
             $hoja->getRowDimension($fila)->setRowHeight(max(15, 15 * (int)ceil(mb_strlen($pq['paquete'] . implode(', ', array_column($pq['libros'], 'nombre'))) / 130)));
             $relleno("A$fila:G$fila", 'F5F3FF');
             $fila++;
         }
         foreach ($g['filas'] as $r) {
-            $texto("A$fila", $r['libro'] . ($r['curso'] ? ' (solo ' . $r['grado'] . ')' : '') . ($r['plan_lector'] ? ' (Plan lector)' : ''));
+            $texto("A$fila", $r['libro'] . ($r['curso'] ? ' (solo ' . $r['grado'] . ')' : '') . ($r['plan_lector'] ? ' (Plan lector)' : '')
+                . ((int)$r['en_kit'] > 0 ? ' — ' . (int)$r['en_kit'] . ' en paquete, ' . (int)$r['suelto_ef'] . ' suelto' . ((int)$r['suelto_ef'] === 1 ? '' : 's') : ''));
             $hoja->fromArray([(int)$r['solicitado'], (int)$r['remisionado'], (int)$r['devuelto'], (int)$r['vendido'], (float)$r['precio_suelto']], null, "B$fila", true);
-            $hoja->setCellValue("G$fila", "=MAX(0,E$fila)*F$fila");
+            // Total = sueltos × precio venta padre (lo que va en paquete se cobra en la fila del paquete).
+            $hoja->setCellValue("G$fila", '=' . (int)$r['suelto_ef'] . "*F$fila");
             if ($r['faltante']) $relleno("C$fila", $AMARILLO);
             if ((float)$r['precio_suelto'] <= 0) $hoja->getStyle("F$fila")->getFont()->setBold(true)->getColor()->setRGB('DC2626');
             $fila++;
@@ -289,9 +294,45 @@ $hoja->getStyle("A$cab:$ult$fila")->applyFromArray($borde);
 $fila += 2;
 }
 
-// Observaciones
+// Cierre de dinero (2026-12-04, la usuaria): el mismo cuadro de la pantalla. Base de caja (A:B), recaudo de la venta
+// (C:D) y cuadre (E hasta la última columna), con fórmulas para la base devuelta, la suma y la diferencia.
+if ($recibido) {
+    $seccion($fila, 'Cierre de dinero');
+    $fila++;
+    $antes = chr(ord($ult) - 1);
+    $hoja->setCellValue("A$fila", 'Base de caja'); $hoja->mergeCells("A$fila:B$fila");
+    $hoja->setCellValue("C$fila", 'Recaudo de la venta'); $hoja->mergeCells("C$fila:D$fila");
+    $hoja->setCellValue("E$fila", 'Cuadre'); $hoja->mergeCells("E$fila:$ult$fila");
+    $hoja->getStyle("A$fila:$ult$fila")->getFont()->setBold(true)->getColor()->setRGB('FFFFFF');
+    $relleno("A$fila:$ult$fila", '1F3864');
+    $cabD = $fila;
+    $r1 = $fila + 1; $r2 = $fila + 2; $r3 = $fila + 3; $r4 = $fila + 4;
+    $filasD = [
+        $r1 => ['Base entregada', (float)$f['base_entregada'], 'Efectivo', (float)$f['efectivo'], 'Total venta', (float)$f['total_venta']],
+        $r2 => ['Gastos', (float)$f['gastos'], 'QR (Bre-B)', (float)$f['breb'], 'Suma total recaudada', "=D$r4"],
+        $r3 => ['Base devuelta', "=B$r1-B$r2", 'Datáfono', (float)$f['datafono'], 'Diferencia (recaudo − total venta)', "=D$r4-$ult$r1"],
+        $r4 => ['', '', 'Suma total', "=SUM(D$r1:D$r3)", '', ''],
+    ];
+    foreach ($filasD as $r => $d) {
+        $hoja->setCellValue("A$r", $d[0]); if ($d[1] !== '') $hoja->setCellValue("B$r", $d[1]);
+        $hoja->setCellValue("C$r", $d[2]); $hoja->setCellValue("D$r", $d[3]);
+        $hoja->setCellValue("E$r", $d[4]); if ($d[5] !== '') $hoja->setCellValue("$ult$r", $d[5]);
+        if ($ult !== 'F') $hoja->mergeCells("E$r:$antes$r");
+    }
+    foreach (["A$r3:B$r3", "C$r4:D$r4", "E$r3:$ult$r3"] as $rg) $hoja->getStyle($rg)->getFont()->setBold(true);
+    $hoja->getStyle("B$r1:B$r4")->getNumberFormat()->setFormatCode($PESOS);
+    $hoja->getStyle("D$r1:D$r4")->getNumberFormat()->setFormatCode($PESOS);
+    $hoja->getStyle("$ult$r1:$ult$r4")->getNumberFormat()->setFormatCode($PESOS);
+    $relleno("C$r4:D$r4", 'EFF6FF');
+    $relleno("E$r3:$ult$r3", round((float)$f['diferencia']) == 0 ? 'DCFCE7' : 'FEE2E2');
+    $hoja->getStyle("A$cabD:$ult$r4")->applyFromArray($borde);
+    $fila = $r4 + 2;
+}
+
+// Observaciones (con las del cierre de dinero, 2026-12-04)
 $obs = trim((string)$f['observaciones']
-    . ($f['obs_recepcion'] && !$sin_bodega ? "\n\nRecepción en bodega: " . $f['obs_recepcion'] : ''));
+    . ($f['obs_recepcion'] && !$sin_bodega ? "\n\nRecepción en bodega: " . $f['obs_recepcion'] : '')
+    . (trim((string)$f['obs_cierre']) !== '' ? "\n\nCierre de dinero: " . $f['obs_cierre'] : ''));
 $seccion($fila, 'Observaciones');
 $fila++;
 $texto("A$fila", $obs);

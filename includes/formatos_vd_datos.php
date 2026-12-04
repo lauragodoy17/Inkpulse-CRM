@@ -789,7 +789,7 @@ function fvd_huella(PDO $bdd, $idFormato) {
     return md5(json_encode([$f, $items, $devs, $firmas, $aux, $libros]));
 }
 
-/** Formatos dentro del alcance del usuario, los más recientes primero. */
+/** Formatos con pedidos dentro del alcance del usuario, los más recientes primero (los reservados vacíos no se listan). */
 function fvd_listar(PDO $bdd) {
     [$alcance, $params] = dm_filtro_alcance_sql();
     $st = $bdd->prepare("SELECT f.id, f.consecutivo, f.etapa, f.fecha_venta, f.fechas_venta, f.ids_pedidos, f.responsable, f.total_venta, f.suma_total, f.diferencia, f.estado,
@@ -800,7 +800,9 @@ function fvd_listar(PDO $bdd) {
                          FROM formatos_vd f JOIN colegios c ON c.id = f.id_colegio
                          LEFT JOIN periodos pe ON pe.id = f.id_periodo
                          LEFT JOIN usuarios u ON u.id = f.id_usuario
-                         WHERE 1" . $alcance . " ORDER BY f.consecutivo DESC");
+                         WHERE 1" . $alcance . "
+                           AND TRIM(COALESCE(f.ids_pedidos, '')) <> '' -- consecutivo reservado sin pedidos: se genera pero no se lista (2026-12-04, la usuaria)
+                         ORDER BY f.consecutivo DESC");
     $st->execute($params);
     return $st->fetchAll(PDO::FETCH_ASSOC);
 }
@@ -2180,28 +2182,47 @@ function fvd_guardar_dinero(PDO $bdd, array $f, array $post, $cerrar) {
 }
 
 /**
- * Cierre a precio de venta a padre (2026-11-30, la usuaria): sin responsable, auxiliares, cajas ni dinero. Cierra el formato
- * con todo lo vendido suelto a precio de venta a padre (fvdl_todo_suelto) y lo guarda en la tabla por grado (Suelto =
- * Vendido, kits en 0) para que el consolidado y el Excel del cierre den el mismo total. El recaudo que ya estuviera guardado
- * se conserva; la diferencia se recalcula contra el nuevo total.
+ * Cierre del formato (2026-11-30, la usuaria): sin responsable, auxiliares ni cajas. Total = paquetes completos × precio
+ * del paquete + lo demás suelto a precio de venta a padre (fvdl_todo_suelto); se guarda en la tabla por grado para que el
+ * consolidado y el Excel del cierre den el mismo total. Base de caja y recaudo (2026-12-04, la usuaria): base, gastos, efectivo, QR (Bre-B) y datáfono
+ * escritos en el cierre; si no cuadra con el total hay que justificar la diferencia para cerrar. Sin $cerrar solo guarda
+ * el recaudo (no cambia la etapa).
  */
-function fvd_cerrar_padre(PDO $bdd, array $f) {
+function fvd_cerrar_padre(PDO $bdd, array $f, array $post = [], $cerrar = true) {
     if ($f['etapa'] !== FVD_ETAPA_RECIBIDO) return ['ok' => false, 'error' => 'El formato no está en el cierre de dinero.'];
     $cl = fvdl_todo_suelto($bdd, $f);
     if (!$cl) return ['ok' => false, 'error' => 'El formato no tiene la tabla del cierre. Recarga el formato e intenta de nuevo.'];
-    if ($cl['sin_precio']) {
+    if ($cerrar && $cl['sin_precio']) {
         return ['ok' => false, 'error' => 'Falta el precio de venta a padre de: ' . implode(', ', array_slice($cl['sin_precio'], 0, 5)) . (count($cl['sin_precio']) > 5 ? ' (y ' . (count($cl['sin_precio']) - 5) . ' más)' : '')
             . '. Configúralo en Adopciones del colegio y vuelve a intentarlo.'];
     }
-    [, $t] = fvd_conciliar($f, fvd_precios_actuales($bdd, $f));
-    $suma = (float)$f['efectivo'] + (float)$f['datafono'] + (float)$f['breb'];
-    $d = ['total_venta' => $cl['gran_total'], 'valor_inventario' => $t['valor_inventario'], 'suma_total' => $suma,
-          'diferencia' => round($suma - (float)$cl['gran_total'], 2), 'libros_novedades' => FVDL_MANUAL];
-    return fvd_en_transaccion($bdd, $f['id'], FVD_ETAPA_RECIBIDO, function () use ($bdd, $f, $d, $cl) {
+    $pago = [];
+    foreach (['base_entregada' => 'Base entregada', 'gastos' => 'Gastos', 'efectivo' => 'Efectivo', 'breb' => 'QR (Bre-B)', 'datafono' => 'Datáfono'] as $k => $lbl) {
+        $v = array_key_exists($k, $post) ? fvd_leer_pesos($post[$k]) : (float)$f[$k];
+        if ($v === null) return ['ok' => false, 'error' => $lbl . ': escribe un valor en pesos, sin decimales.'];
+        $pago[$k] = (float)$v;
+    }
+    // Base de caja (2026-12-04, la usuaria): base entregada − gastos = base devuelta.
+    if ($pago['gastos'] > $pago['base_entregada']) return ['ok' => false, 'error' => 'Los gastos no pueden ser más que la base entregada.'];
+    $pago['base_devuelta'] = $pago['base_entregada'] - $pago['gastos'];
+    $suma = $pago['efectivo'] + $pago['datafono'] + $pago['breb'];
+    $dif = round($suma - (float)$cl['gran_total'], 2);
+    $obs = array_key_exists('obs_cierre', $post) ? fvd_texto_largo($post['obs_cierre']) : (string)$f['obs_cierre'];
+    if ($cerrar && round($dif) != 0 && $obs === '') {
+        return ['ok' => false, 'error' => 'El recaudo no cuadra con el total de venta (diferencia $ ' . number_format($dif, 0, ',', '.') . '). Justifica la diferencia en las observaciones del cierre para cerrar.'];
+    }
+    $d = $pago + ['suma_total' => $suma, 'diferencia' => $dif, 'obs_cierre' => $obs];
+    if ($cerrar) {
+        [, $t] = fvd_conciliar($f, fvd_precios_actuales($bdd, $f));
+        $d += ['total_venta' => $cl['gran_total'], 'valor_inventario' => $t['valor_inventario'], 'libros_novedades' => FVDL_MANUAL];
+    }
+    return fvd_en_transaccion($bdd, $f['id'], FVD_ETAPA_RECIBIDO, function () use ($bdd, $f, $d, $cl, $cerrar, $dif) {
         $bdd->prepare("UPDATE formatos_vd SET " . implode(', ', array_map(fn($c) => "$c = ?", array_keys($d))) . ", updated_at = NOW() WHERE id = ?")
             ->execute(array_merge(array_values($d), [(int)$f['id']]));
-        fvdl_guardar_filas($bdd, $f['id'], $cl['filas_guardar'], $cl['kits_guardar']);
-        fvd_pasar_etapa($bdd, $f['id'], FVD_ETAPA_CERRADO, 'Cerrado a precio de venta a padre');
+        if ($cerrar) {
+            fvdl_guardar_filas($bdd, $f['id'], $cl['filas_guardar'], $cl['kits_guardar']);
+            fvd_pasar_etapa($bdd, $f['id'], FVD_ETAPA_CERRADO, round($dif) != 0 ? 'Diferencia $ ' . number_format($dif, 0, ',', '.') . ' justificada' : null);
+        }
         return null;
     }, 'cierre precio padre');
 }

@@ -205,10 +205,10 @@ function dvv_listar_pedidos(PDO $bdd, $idPeriodo = null) {
 }
 
 /**
- * Venta directa: devoluciones permitidas por pedido. 2026-11-11 era UNA; 2026-11-24 (la usuaria) pasan a DOS: la
- * segunda solo con lo que quedó sin devolver tras la primera (despachado − devuelto, que ya calcula el detalle).
+ * Venta directa: devoluciones permitidas por pedido. 2026-11-11 era UNA; 2026-11-24 pasaron a DOS; 2026-12-04 (la
+ * usuaria) vuelve a ser UNA sola: con su devolución el pedido queda cerrado.
  */
-const DVV_MAX_DEVOL_VD = 2;
+const DVV_MAX_DEVOL_VD = 1;
 
 /** Devoluciones de venta directa activas (venta_directa = 1, no anuladas) del pedido, en orden: [['id','fecha','usuario']]. */
 function dvv_devoluciones_vd(PDO $bdd, $clave) {
@@ -1123,7 +1123,7 @@ function dvv_guardar_devolucion(PDO $bdd, array $claves, array $cantidades, $obs
     // Venta directa: máximo DVV_MAX_DEVOL_VD devoluciones por pedido (dvv_cierre_vd).
     foreach ($detalle['pedidos'] as $p) {
         if (($p['cierre']['tipo'] ?? '') === 'vd') {
-            return ['ok' => false, 'error' => 'El ' . $p['etiqueta'] . ' ya tiene sus ' . DVV_MAX_DEVOL_VD . ' devoluciones de venta directa (#' . implode(', #', $p['cierre']['ids']) . '): en venta directa se registran máximo ' . DVV_MAX_DEVOL_VD . ' devoluciones por pedido. Si hay que corregir una, anúlala y regístrala de nuevo.'];
+            return ['ok' => false, 'error' => 'El ' . $p['etiqueta'] . ' ya tiene su devolución de venta directa (#' . implode(', #', $p['cierre']['ids']) . '): en venta directa se registra una sola devolución por pedido. Si hay que corregirla, anúlala y regístrala de nuevo.'];
         }
     }
     $desgloseVd = [];
@@ -1186,7 +1186,7 @@ function dvv_guardar_devolucion(PDO $bdd, array $claves, array $cantidades, $obs
         foreach ($incluidos as $clave) {
             if ($c = dvv_cierre($bdd, $clave)) {
                 $bdd->rollBack();
-                return ['ok' => false, 'error' => 'El ' . dvd_etiqueta($clave) . ' ya está completo: se cerró con ' . (($c['tipo'] ?? '') === 'vd' ? 'sus ' . DVV_MAX_DEVOL_VD . ' devoluciones de venta directa (#' . implode(', #', $c['ids']) . ').' : 'la legalización #' . (int)$c['id'] . '.')];
+                return ['ok' => false, 'error' => 'El ' . dvd_etiqueta($clave) . ' ya está completo: se cerró con ' . (($c['tipo'] ?? '') === 'vd' ? 'su devolución de venta directa (#' . implode(', #', $c['ids']) . ').' : 'la legalización #' . (int)$c['id'] . '.')];
             }
             $devuelto[$clave] = dvd_devuelto_agrupado($bdd, $clave, $fuentePorPedido[$clave] === 'crm');
         }

@@ -321,14 +321,15 @@ $pend = fn($ok) => $ok ? '' : '<div class="fx-th-pend fx-noprint">Pendiente</div
             <?php foreach ($cp['grados'] as $g): ?>
             <tbody>
               <tr class="fx-grado<?= $g['faltante'] ? ' fx-grado-falta' : '' ?>"><td colspan="7"><?= $h(mb_strtoupper($g['grado'])) ?><?= $g['faltante'] ? ' · REMISIONADO MENOR QUE LO SOLICITADO' : '' ?></td></tr>
-              <?php foreach ($g['paquetes'] as $p): /* el paquete solo como referencia de precio */ ?>
-              <tr style="background:#f5f3ff;"><td colspan="5"><b><?= $h($p['paquete']) ?></b><div class="fx-det">Lleva: <?= $h(implode(', ', array_column($p['libros'], 'nombre'))) ?></div></td>
-                <td class="r"><?= (float)$p['precio_adopcion'] > 0 ? $pesos($p['precio_adopcion']) : 'Sin precio' ?><div class="fx-det">Precio del paquete</div></td><td class="r fx-det">Referencia</td></tr>
+              <?php foreach ($g['paquetes'] as $p): /* paquetes completos × precio del paquete (2026-12-04) */ ?>
+              <tr style="background:#f5f3ff;"><td colspan="4"><b><?= $h($p['paquete']) ?></b><div class="fx-det">Lleva: <?= $h(implode(', ', array_column($p['libros'], 'nombre'))) ?></div></td>
+                <td class="c"><b><?= (int)$p['kits'] ?></b><div class="fx-det">paquete<?= (int)$p['kits'] === 1 ? '' : 's' ?></div></td>
+                <td class="r"><?= (float)$p['precio_adopcion'] > 0 ? $pesos($p['precio_adopcion']) : 'Sin precio' ?><div class="fx-det">Precio del paquete</div></td><td class="r"><b><?= $pesos($p['total']) ?></b></td></tr>
               <?php endforeach; ?>
               <?php foreach ($g['filas'] as $r): ?>
               <tr><td><?= $h($r['libro']) ?><?= $r['curso'] ? ' <span class="fx-det">(solo ' . $h($r['grado']) . ')</span>' : '' ?><?= $r['plan_lector'] ? ' <span class="fx-det">(Plan lector)</span>' : '' ?></td>
-                <td class="c"><?= (int)$r['solicitado'] ?></td><td class="c"<?= $r['faltante'] ? ' style="background:#fde047;font-weight:800;"' : '' ?>><?= (int)$r['remisionado'] ?></td><td class="c"><?= (int)$r['devuelto'] ?></td><td class="c"><b><?= (int)$r['vendido'] ?></b></td>
-                <td class="r"><?= (float)$r['precio_suelto'] > 0 ? $pesos($r['precio_suelto']) : 'Sin precio' ?></td><td class="r"><?= $pesos($r['total_suelto']) ?></td></tr>
+                <td class="c"><?= (int)$r['solicitado'] ?></td><td class="c"<?= $r['faltante'] ? ' style="background:#fde047;font-weight:800;"' : '' ?>><?= (int)$r['remisionado'] ?></td><td class="c"><?= (int)$r['devuelto'] ?></td><td class="c"><b><?= (int)$r['vendido'] ?></b><?php if ((int)$r['en_kit'] > 0): ?><div class="fx-det"><?= (int)$r['en_kit'] ?> en paquete · <?= (int)$r['suelto_ef'] ?> suelto<?= (int)$r['suelto_ef'] === 1 ? '' : 's' ?></div><?php endif; ?></td>
+                <td class="r"><?= (float)$r['precio_suelto'] > 0 ? $pesos($r['precio_suelto']) : ((int)$r['suelto_ef'] > 0 ? 'Sin precio' : '—') ?></td><td class="r"><?= $pesos($r['total_suelto']) ?></td></tr>
               <?php endforeach; ?>
             </tbody>
             <?php endforeach; ?>

@@ -195,7 +195,8 @@ function svd_asignar_pendientes(PDO $bdd, $idPeriodo) {
             $r = svd_reservar($bdd, $col['id_colegio'], $col['id_periodo'], $j);
             if ($r && empty($r['repetido'])) $creados[] = $r + ['colegio' => $col['colegio'], 'fecha' => $j['fecha']];
         }
-        if (count(array_filter($col['formatos'], fn($f) => $f['reservado'])) > 1) svd_unificar_reservados($bdd, $col['id_colegio'], $col['id_periodo']);
+        // Reservado que sobra (otro reservado, o la venta ya está en un formato con pedidos): se anula (2026-12-04).
+        if (array_filter($col['formatos'], fn($f) => $f['reservado'])) svd_unificar_reservados($bdd, $col['id_colegio'], $col['id_periodo']);
     }
     return $creados;
 }
@@ -275,8 +276,19 @@ function svd_unificar_reservados(PDO $bdd, $idColegio, $idPeriodo) {
                            AND TRIM(COALESCE(ids_pedidos, '')) = '' ORDER BY fecha_venta, consecutivo");
     $st->execute([(int)$idColegio, (int)$idPeriodo]);
     $vacios = $st->fetchAll(PDO::FETCH_ASSOC);
-    if (count($vacios) < 2) return 0;
-    $queda = array_shift($vacios);
+    if (!$vacios) return 0;
+    // 2026-12-04 (la usuaria): si el colegio ya tiene su formato con pedidos (la venta ya se hizo), el consecutivo reservado
+    // sobra: se anulan TODOS los vacíos y la venta queda en ese formato. Si no, se conserva el reservado más antiguo.
+    $st = $bdd->prepare("SELECT consecutivo FROM formatos_vd WHERE estado = " . FVD_ESTADO_ACTIVO . " AND id_colegio = ? AND id_periodo = ?
+                           AND TRIM(COALESCE(ids_pedidos, '')) <> '' ORDER BY fecha_venta, consecutivo LIMIT 1");
+    $st->execute([(int)$idColegio, (int)$idPeriodo]);
+    $conPedidos = $st->fetchColumn();
+    if ($conPedidos !== false) {
+        $queda = ['consecutivo' => (int)$conPedidos];
+    } else {
+        if (count($vacios) < 2) return 0;
+        $queda = array_shift($vacios);
+    }
     $upd = $bdd->prepare("UPDATE formatos_vd SET estado = " . FVD_ESTADO_ANULADO . ", updated_at = NOW() WHERE id = ? AND estado = " . FVD_ESTADO_ACTIVO . " AND TRIM(COALESCE(ids_pedidos, '')) = ''");
     $n = 0;
     foreach ($vacios as $f) {
