@@ -82,7 +82,7 @@ $req_vd = $bdd->prepare("SELECT id_pedido_vd, ids_pedidos, op_vd, ops_pedidos, d
 $req_vd->execute([$id_pedido]);
 $vd_devol = $req_vd->fetch();
 $vd_saldo = $vd_devol ? dvd_saldo_de_devolucion($bdd, $id_pedido) : null;
-// Devolución de un formato de venta directa (2026-10-22): se recibe en el paso 5 del formato, con firma.
+// Formato de venta directa del que sale la devolución (solo para enlazarlo; se recibe aquí como cualquier otra, sin firmas).
 require_once(__DIR__ . "/includes/formatos_vd_datos.php");
 fvd_asegurar_tablas($bdd);
 $vd_formato = $vd_devol ? fvd_formato_de_devolucion($bdd, $id_pedido) : null;
@@ -465,7 +465,7 @@ if ($n_cole > 0) {
         <?php endif; ?>
         <?php if ($vd_formato): ?>
         · Sale del <a href="formato_venta_directa.php?id=<?= (int)$vd_formato['id'] ?>"><b><?= htmlspecialchars(fvd_numero($vd_formato['consecutivo'])) ?></b></a>
-          (<a href="ver_formato_venta_directa.php?id=<?= (int)$vd_formato['id'] ?>&acta=recepcion" target="_blank">acta de recepción</a>): cada paquete devuelto aparece abajo como una unidad de cada uno de sus libros.
+          (<a href="ver_formato_venta_directa.php?id=<?= (int)$vd_formato['id'] ?>" target="_blank">ver formato</a>): cada paquete devuelto aparece abajo como una unidad de cada uno de sus libros.
         <?php endif; ?>
       </div>
       <?php endif; ?>
@@ -713,8 +713,8 @@ if ($n_cole > 0) {
         }
 
         if ($can_anular)  echo '<button class="mc-btn mc-btn-red"   id="rechazar" type="button"><i class="bi bi-x-circle"></i> Anular</button>';
-        if ($can_recibir && $vd_formato) echo '<a class="mc-btn mc-btn-green" href="formato_venta_directa.php?id=' . (int)$vd_formato['id'] . '"><i class="bi bi-check-circle"></i> Recibir en el formato No. ' . (int)$vd_formato['consecutivo'] . '</a>';
-        elseif ($can_recibir) echo '<button class="mc-btn mc-btn-green"  id="aprobar"  type="button"><i class="bi bi-check-circle"></i> Recibir</button>';
+        // 2026-12-04: "Recibir" es igual para venta directa y para el resto (antes llevaba al paso 5 del formato).
+        if ($can_recibir) echo '<button class="mc-btn mc-btn-green"  id="aprobar"  type="button"><i class="bi bi-check-circle"></i> Recibir</button>';
         if ($can_proceso) echo '<button class="mc-btn mc-btn-amber"  id="proceso"  type="button"><i class="bi bi-arrow-repeat"></i> En proceso</button>';
         ?>
         <?php if ($is_admin && $op == 0): ?>

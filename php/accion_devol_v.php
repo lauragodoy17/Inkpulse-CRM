@@ -3,7 +3,7 @@
  * /php/accion_devol_v.php?(rechazar|aprobar|proceso)=<id>[&motivo=...]
  * Cambios de estado de las devoluciones de ventas (tabla devoluciones_v) desde
  * devolucion_colegio.php. Anular (rechazar) exige motivo y queda en historial_estados (2026-09-28).
- * Devoluciones de un formato de venta directa (2026-10-22): se reciben en el paso 5 del formato (no aquí) y
+ * Devoluciones de un formato de venta directa: se reciben aquí como cualquier otra (2026-12-04) y
  * no se anulan si el formato ya las recibió; al anularlas el formato vuelve a "Devolución pendiente".
  */
 require_once("aut.php");
@@ -37,9 +37,8 @@ if (isset($_GET["rechazar"])) {
     fvd_tras_anular_devolucion($bdd, $id);
 
 } elseif (isset($_GET["aprobar"])) {
-    if ($fvd = fvd_formato_de_devolucion($bdd, intval($_GET["aprobar"]))) {
-        $volver_error('Esta devolución se recibe en el paso 5 (Recepción en bodega) del ' . fvd_numero($fvd['consecutivo']) . ', con la firma del auxiliar que recibe.');
-    }
+    // 2026-12-04: recibir una devolución es igual sea o no de venta directa: sin paso 5 del formato ni firmas
+    // (los formatos son automáticos y no pasan por recepción en bodega).
     $bdd->prepare("UPDATE devoluciones_v SET estado='2' WHERE id=?")->execute([intval($_GET["aprobar"])]);
 
 } else {
