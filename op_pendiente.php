@@ -276,6 +276,7 @@
       .wo-result-tipo { display: inline-block; font-size: .65rem; font-weight: 700; padding: 2px 8px; border-radius: 20px; margin-left: 6px; vertical-align: middle; }
       .wo-result-tipo-FV  { background: #dbeafe; color: #1d4ed8; }
       .wo-result-tipo-REM { background: #fef3c7; color: #b45309; }
+      .wo-result-tipo-SA  { background: #e0f2fe; color: #0369a1; }
       .wo-result-tipo-DREM { background: #fee2e2; color: #b91c1c; }
       .wo-result-tipo-NCV { background: #ede9fe; color: #6d28d9; }
       .wo-result-tipo-POS { background: #dcfce7; color: #15803d; }

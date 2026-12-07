@@ -5,7 +5,7 @@
  *   - modo=auto: busca por el número de la OP indicada (?op=<id>), tal como
  *     Inkpulse lo escribe en el concepto del documento al generarlo. Si es una
  *     OP de venta directa (OPVD-n), busca "VD-<id>" en el concepto.
- * Busca en facturas, remisiones, devoluciones de remisión, notas crédito y facturas POS (WO_TIPOS_OP_PENDIENTE).
+ * Busca en facturas, remisiones, salidas de almacén (SA), devoluciones de remisión, notas crédito y facturas POS (WO_TIPOS_OP_PENDIENTE).
  *   - modo=manual: busca por texto libre (?texto=...) contra el concepto,
  *     para cuando la búsqueda automática no encuentra nada o se quiere
  *     asociar otro documento distinto.

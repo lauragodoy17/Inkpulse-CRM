@@ -24,7 +24,21 @@ define('WO_TIPOS_DESPACHO', ['FV' => 'Factura de Venta', 'REM' => 'Remisión']);
 // filtros; el valor total ya viene en la lista). op_pendiente.php busca en los cuatro tipos.
 // Facturas de punto de venta (POS, 2026-11-09): mismo trato, pero en /puntodeventa/filtrarPaginado (canal 2).
 define('WO_TIPOS_DEVOLUCION', ['DREM' => 'Devolución de Remisión', 'NCV' => 'Nota Crédito', 'POS' => 'Factura POS']);
-define('WO_TIPOS_OP_PENDIENTE', array_merge(array_keys(WO_TIPOS_DESPACHO), array_keys(WO_TIPOS_DEVOLUCION)));
+// Salidas y entradas de almacén (SA, 2026-12-07): las OP de tipo TRASLADO se atienden con un SA. Sale en el mismo
+// listarDocumentoSalidaAlmacen pero sin moneda (un traslado no tiene). Igual que en backorders
+// (includes/backorders_wo_traslados.php) solo se ofrecen los de prefijo 27 cuyo tercero no es Eureka: los demás
+// SA que traen "OP ...; PED ..." en el concepto son traslados internos o armado de paquetes, no despachos.
+define('WO_TIPOS_SALIDA_ALMACEN', ['SA' => 'Salida de Almacén']);
+define('WO_SA_PREFIJO_DESPACHO', '27');
+define('WO_TIPOS_OP_PENDIENTE', array_merge(array_keys(WO_TIPOS_DESPACHO), array_keys(WO_TIPOS_SALIDA_ALMACEN), array_keys(WO_TIPOS_DEVOLUCION)));
+
+/** ¿Este SA del listado de WO es un despacho a un cliente? Prefijo 27 y tercero distinto de Eureka (id 1). */
+function wo_sa_es_despacho(array $row) {
+    $prefijo = $row['prefijo']['nombre'] ?? ($row['prefijo'] ?? '');
+    if (is_array($prefijo) || trim((string)$prefijo) !== WO_SA_PREFIJO_DESPACHO) return false;
+    if (isset($row['idTerceroExterno'])) return (int)$row['idTerceroExterno'] !== 1;
+    return stripos((string)($row['terceroExterno'] ?? ''), 'EUREKA CONTENIDOS') === false;
+}
 
 /** Una página de documentos DREM/NCV/POS de World Office con los filtros dados (mismo formato de crear_filtro_api).
  * Hasta 100: una OP de venta en colegio puede tener decenas de facturas POS, y aquí no hay consulta extra por documento. */
@@ -77,10 +91,9 @@ function wo_buscar_documentos_por_texto($texto, $tipos = null, ?callable $filtro
             if ($esDevolucion) {
                 $resp = wo_listar_documentos_ventas($tipo, $filtros_extra);
             } else {
-                $resp = listar_documentos_salida_almacen(array_merge([
-                    crear_filtro_api('documentoTipo.codigoDocumento', $tipo, 0),
-                    crear_filtro_api('moneda.id', '31', 4),
-                ], $filtros_extra), 0, 20);
+                $filtros_tipo = [crear_filtro_api('documentoTipo.codigoDocumento', $tipo, 0)];
+                if ($tipo !== 'SA') $filtros_tipo[] = crear_filtro_api('moneda.id', '31', 4); // un traslado no tiene moneda
+                $resp = listar_documentos_salida_almacen(array_merge($filtros_tipo, $filtros_extra), 0, 20);
             }
             if (($resp['status'] ?? '') !== 'OK') continue; // tipo no habilitado o sin resultados: se ignora, no es error fatal
 
@@ -92,10 +105,14 @@ function wo_buscar_documentos_por_texto($texto, $tipos = null, ?callable $filtro
             foreach ($resp['data']['content'] ?? [] as $row) {
                 if (!empty($row['senAnulado'])) continue; // no ofrecer documentos anulados
                 if ($filtro !== null && !$filtro($row['concepto'] ?? '')) continue;
+                if ($tipo === 'SA' && !wo_sa_es_despacho($row)) continue; // traslado interno o armado de paquetes
 
                 $clave = $tipo . ':' . $row['id'];
                 if (isset($vistos[$clave])) continue;
                 $vistos[$clave] = true;
+
+                $prefijo_doc = $row['prefijo']['nombre'] ?? ($row['prefijo'] ?? '');
+                if (is_array($prefijo_doc)) $prefijo_doc = '';
 
                 // DREM/NCV/POS: el total ya viene en la lista (y la API de renglones rechaza las DREM y POS).
                 $valor_neto = $esDevolucion ? (isset($row['valorTotal']) ? (float)$row['valorTotal'] : null) : wo_calcular_valor_neto($row['id']);
@@ -103,10 +120,10 @@ function wo_buscar_documentos_por_texto($texto, $tipos = null, ?callable $filtro
                 $candidatos[] = [
                     'id'              => $row['id'],
                     'tipo'            => $tipo,
-                    'tipo_label'      => WO_TIPOS_DESPACHO[$tipo] ?? WO_TIPOS_DEVOLUCION[$tipo] ?? $tipo,
-                    'prefijo'         => $row['prefijo'] ?? '',
+                    'tipo_label'      => WO_TIPOS_DESPACHO[$tipo] ?? WO_TIPOS_SALIDA_ALMACEN[$tipo] ?? WO_TIPOS_DEVOLUCION[$tipo] ?? $tipo,
+                    'prefijo'         => $prefijo_doc,
                     'numero'          => $row['numero'] ?? '',
-                    'documento'       => trim(($row['prefijo'] ?? '') . ' ' . ($row['numero'] ?? '')),
+                    'documento'       => trim($prefijo_doc . ' ' . ($row['numero'] ?? '')),
                     'fecha'           => $row['fecha'] ?? '',
                     'tercero_externo' => $row['terceroExterno'] ?? '',
                     'concepto'        => $row['concepto'] ?? '',
