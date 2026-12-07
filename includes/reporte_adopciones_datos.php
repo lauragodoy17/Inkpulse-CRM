@@ -19,24 +19,51 @@ require_once __DIR__ . '/adopcion_cerrada.php';
 const RA_ESTADOS = ['todas' => 'Todas', 'abiertas' => 'Abiertas', 'cerradas' => 'Cerradas'];
 
 /**
- * Filas del reporte. $codZona limita a los colegios de esa zona (usuarios que no son administradores);
- * null = todos. $estado: 'todas' | 'abiertas' | 'cerradas'.
+ * Empresas para el filtro del reporte (2026-12-07), como en agregar_colegio.php: 'eureka' = todas las zonas
+ * EUREKA/...; las demás son las zonas de los distribuidores (sin las de prueba de ALEJANDRO). Clave => nombre.
  */
-function ra_filas(PDO $bdd, $idPeriodo, $estado = 'todas', $codZona = null) {
+function ra_empresas(PDO $bdd) {
+    $empresas = ['eureka' => 'EUREKA'];
+    $stmt = $bdd->query("SELECT codigo, zona FROM zonas WHERE zona NOT LIKE 'EUREKA%' AND zona NOT LIKE 'ALEJANDRO%' ORDER BY zona");
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $z) $empresas[(string)$z['codigo']] = (string)$z['zona'];
+    return $empresas;
+}
+
+/** Empresa del colegio según su zona: EUREKA para las zonas EUREKA/..., si no el nombre de la zona (distribuidor). */
+function ra_nombre_empresa($zona) {
+    $zona = trim((string)$zona);
+    return stripos($zona, 'EUREKA') === 0 ? 'EUREKA' : $zona;
+}
+
+/** Condición SQL sobre c.cod_zona para la empresa elegida ('' = todas). Agrega el parámetro a $params. */
+function ra_condicion_empresa($empresa, array &$params) {
+    if ($empresa === '' || $empresa === null) return '';
+    if ($empresa === 'eureka') return " AND c.cod_zona IN (SELECT codigo FROM zonas WHERE zona LIKE 'EUREKA%')";
+    $params[] = (string)$empresa;
+    return " AND c.cod_zona = ?";
+}
+
+/**
+ * Filas del reporte. $codZona limita a los colegios de esa zona (usuarios que no son administradores);
+ * null = todos. $estado: 'todas' | 'abiertas' | 'cerradas'. $empresa: clave de ra_empresas() o '' = todas.
+ */
+function ra_filas(PDO $bdd, $idPeriodo, $estado = 'todas', $codZona = null, $empresa = '') {
     asegurar_columna_cerrado($bdd);
     $idPeriodo = (int)$idPeriodo;
 
     $sql = "SELECT p.id_colegio, p.cod_area, p.precio, p.tasa_compra, p.tasa_compra_d, p.descuento, p.descuento_d,
-                   p.conse, p.year, l.id_grado, c.colegio, c.cod_zona, c.responsable
+                   p.conse, p.year, l.id_grado, c.colegio, c.cod_zona, c.responsable, z.zona
               FROM presupuestos p
               JOIN libros l ON l.id = p.id_libro
               JOIN colegios c ON c.id = p.id_colegio
+              LEFT JOIN zonas z ON z.codigo = c.cod_zona
              WHERE p.id_periodo = ? AND p.definido = '1'";
     $params = [$idPeriodo];
     if ($codZona !== null) {
         $sql .= " AND c.cod_zona = ?";
         $params[] = $codZona;
     }
+    $sql .= ra_condicion_empresa($empresa, $params);
     $stmt = $bdd->prepare($sql);
     $stmt->execute($params);
     $porColegio = [];
@@ -111,6 +138,7 @@ function ra_filas(PDO $bdd, $idPeriodo, $estado = 'todas', $codZona = null) {
             'id_colegio' => $idColegio,
             'reporte'    => $conse ? $conse['year'] . '-' . $conse['conse'] : '',
             'conse'      => $conse ? (int)$conse['conse'] : PHP_INT_MAX,
+            'empresa'    => ra_nombre_empresa($primero['zona']),
             'asesor'     => $asesor,
             'colegio'    => (string)$primero['colegio'],
             'valor_neto' => round($valorNeto),

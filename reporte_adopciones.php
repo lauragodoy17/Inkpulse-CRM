@@ -56,6 +56,17 @@
                   <?php endforeach; ?>
                 </select>
               </div>
+              <?php if (in_array((int)$_SESSION['tipo'], [1, 2, 7], true)): ?>
+                <div class="col-md-3 col-12 mb-3">
+                  <label class="control-label">Empresa</label>
+                  <select name="empresa" class="form-control">
+                    <option value="">Todas</option>
+                    <?php foreach (ra_empresas($bdd) as $k => $v): ?>
+                      <option value="<?= htmlspecialchars($k) ?>"><?= htmlspecialchars($v) ?></option>
+                    <?php endforeach; ?>
+                  </select>
+                </div>
+              <?php endif; ?>
             </div>
             <div class="sm-footer">
               <button class="btn btn-success"><i class="bi bi-download"></i> Exportar Excel</button>
