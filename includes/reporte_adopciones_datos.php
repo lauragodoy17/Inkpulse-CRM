@@ -122,3 +122,33 @@ function ra_filas(PDO $bdd, $idPeriodo, $estado = 'todas', $codZona = null) {
     usort($filas, fn($a, $b) => [$a['conse'], $a['colegio']] <=> [$b['conse'], $b['colegio']]);
     return $filas;
 }
+
+/**
+ * Libros consolidados (2026-12-07): cada libro de las adopciones definidas del periodo una sola vez, aunque
+ * esté en las adopciones de varios asesores o colegios. El precio es el del catálogo (libros.precio): en unas
+ * pocas adopciones quedó un precio distinto y agrupar por él repetiría el libro. Mismos filtros de estado y
+ * zona que ra_filas(). 'reportes' = los # de reporte de adopción (year-conse) donde está el libro.
+ */
+function ra_libros_consolidados(PDO $bdd, $idPeriodo, $estado = 'todas', $codZona = null) {
+    asegurar_columna_cerrado($bdd);
+    $bdd->exec("SET SESSION group_concat_max_len = 100000"); // un libro puede estar en cientos de adopciones
+    $sql = "SELECT l.id, l.isbn, l.libro, e.editorial, l.precio, COUNT(DISTINCT p.id_colegio) AS colegios,
+                   GROUP_CONCAT(DISTINCT CONCAT(p.year, '-', p.conse) ORDER BY p.year + 0, p.conse + 0 SEPARATOR ', ') AS reportes
+              FROM presupuestos p
+              JOIN libros l ON l.id = p.id_libro
+              JOIN colegios c ON c.id = p.id_colegio
+              LEFT JOIN editoriales e ON e.id = l.editorial
+             WHERE p.id_periodo = ? AND p.definido = '1'";
+    $params = [(int)$idPeriodo];
+    if ($codZona !== null) {
+        $sql .= " AND c.cod_zona = ?";
+        $params[] = $codZona;
+    }
+    $cerrada = "EXISTS (SELECT 1 FROM recursos r WHERE r.id_colegio = p.id_colegio AND r.id_periodo = p.id_periodo AND r.cerrado = 1)";
+    if ($estado === 'cerradas') $sql .= " AND $cerrada";
+    if ($estado === 'abiertas') $sql .= " AND NOT $cerrada";
+    $sql .= " GROUP BY l.id, l.isbn, l.libro, e.editorial, l.precio ORDER BY l.libro, l.isbn";
+    $stmt = $bdd->prepare($sql);
+    $stmt->execute($params);
+    return $stmt->fetchAll(PDO::FETCH_ASSOC);
+}

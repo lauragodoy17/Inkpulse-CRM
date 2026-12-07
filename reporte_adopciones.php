@@ -64,6 +64,40 @@
         </div>
       </div>
 
+      <!-- Libros consolidados: cada libro una sola vez, con ISBN y precio -->
+      <div class="sm-section">
+        <div class="sm-section-head">
+          <span class="sm-sec-icon green"><i class="bi bi-book"></i></span>
+          <span class="sm-section-title">Libros consolidados</span>
+        </div>
+        <div class="sm-section-body">
+          <form action="php/reporte_adopciones_libros_excel.php" method="POST">
+            <div class="row">
+              <div class="col-md-3 col-12 mb-3">
+                <label class="control-label">Periodo <small style="color:red;">*</small></label>
+                <select name="periodo" class="form-control" required>
+                  <?php
+                    foreach ($bdd->query("SELECT id, periodo FROM periodos ORDER BY id DESC")->fetchAll() as $p)
+                      echo '<option value="' . (int)$p['id'] . '">' . htmlspecialchars($p['periodo']) . '</option>';
+                  ?>
+                </select>
+              </div>
+              <div class="col-md-3 col-12 mb-3">
+                <label class="control-label">Estado de la adopción</label>
+                <select name="estado" class="form-control">
+                  <?php foreach (RA_ESTADOS as $k => $v): ?>
+                    <option value="<?= $k ?>"><?= $v ?></option>
+                  <?php endforeach; ?>
+                </select>
+              </div>
+            </div>
+            <div class="sm-footer">
+              <button class="btn btn-success"><i class="bi bi-download"></i> Exportar Excel</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
     </div>
     <?php include("template/footer.php"); ?>
   </div>
