@@ -337,7 +337,9 @@ $gp_periodo = $req_periodo->fetch();
 	// ── Pre-fetch para eliminar N+1 ──────────────────────────────────
 	$ao_map_adop = [];
 	$ao_materia_adop = [];
-	$req_ao_adop = $bdd->prepare("SELECT codigo, id_grado_otro, id_materia FROM areas_objetivas WHERE id_colegio=? AND id_periodo=?");
+	// Solo áreas con código (2026-12-07): hay áreas objetivas con código vacío y curso asignado, y los libros normales
+	// tienen cod_area vacío; sin este filtro todos caían en el curso de esa área (p. ej. todos en "2 (Segundo)").
+	$req_ao_adop = $bdd->prepare("SELECT codigo, id_grado_otro, id_materia FROM areas_objetivas WHERE id_colegio=? AND id_periodo=? AND codigo <> ''");
 	$req_ao_adop->execute([$_GET["cole"], $_GET["periodo"]]);
 	foreach ($req_ao_adop->fetchAll(PDO::FETCH_ASSOC) as $row) {
 	    $ao_map_adop[$row['codigo']] = (int)$row['id_grado_otro'];

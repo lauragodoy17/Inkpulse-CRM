@@ -263,7 +263,8 @@ $gp_periodo = $req_periodo->fetch();
 
 	// ── Pre-fetch para eliminar N+1 ──────────────────────────────────
 	$ao_map_pre = [];
-	$req_ao_pre = $bdd->prepare("SELECT codigo, id_grado_otro FROM areas_objetivas WHERE id_colegio=? AND id_periodo=?");
+	// Solo áreas con código: las de código vacío le pondrían su curso a todos los libros sin cod_area (ver php/adopcion_excel.php).
+	$req_ao_pre = $bdd->prepare("SELECT codigo, id_grado_otro FROM areas_objetivas WHERE id_colegio=? AND id_periodo=? AND codigo <> ''");
 	$req_ao_pre->execute([$_GET["cole"], $_GET["periodo"]]);
 	foreach ($req_ao_pre->fetchAll(PDO::FETCH_ASSOC) as $row)
 	    $ao_map_pre[$row['codigo']] = $row['id_grado_otro'];
