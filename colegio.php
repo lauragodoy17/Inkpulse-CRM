@@ -178,6 +178,18 @@
             }
           ?>
 
+          <?php
+            // Periodo de otro calendario (2026-12-07): se avisa aquí y los guardados lo rechazan (includes/periodo_calendario.php).
+            require_once("includes/periodo_calendario.php");
+            if (!periodo_corresponde_colegio($bdd, $colegio['id'], $periodo)):
+          ?>
+          <div class="alert alert-danger" style="font-size:.9rem;">
+            <i class="bi bi-exclamation-triangle-fill"></i>
+            Este periodo no es del calendario del colegio. Aquí no se puede guardar presupuesto ni adopción:
+            entra al colegio con un periodo de su calendario.
+          </div>
+          <?php endif; ?>
+
           <!-- Encabezado del colegio -->
           <div class="fc-header">
             <div class="d-flex align-items-center gap-2" style="gap:12px">

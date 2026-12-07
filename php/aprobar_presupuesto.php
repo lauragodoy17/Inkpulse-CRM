@@ -3,6 +3,9 @@
 	include("../conexion/bdd.php");
 	require_once(__DIR__ . "/../includes/presupuesto_cerrado.php");
 
+	require_once(__DIR__ . "/../includes/periodo_calendario.php");
+	exigir_periodo_del_colegio($bdd, $_POST["id_colegio"] ?? 0, $_POST["periodo"] ?? 0);
+
 	if (presupuesto_cerrado($bdd, $_POST["id_colegio"] ?? 0, $_POST["periodo"] ?? 0)) {
 		header('Location: ../colegio.php?codigo='.urlencode($_POST["codigo"] ?? '').'&periodo='.intval($_POST["periodo"] ?? 0).'&tab=presupuesto');
 		exit;

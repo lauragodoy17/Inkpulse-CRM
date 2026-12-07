@@ -6,6 +6,9 @@
 	crear_tablas_paquetes($bdd);
 	require_once(__DIR__ . "/../includes/adopcion_cerrada.php");
 
+	require_once(__DIR__ . "/../includes/periodo_calendario.php");
+	exigir_periodo_del_colegio($bdd, $_POST["id_colegio"] ?? 0, $_POST["periodo"] ?? 0);
+
 	// Si el formulario llegó incompleto, no se guarda nada. PHP descarta los campos que
 	// pasan de max_input_vars; entonces faltan id_colegio/periodo y el guardado escribía
 	// registros con colegio/periodo vacíos. "form_completo" es el último campo del

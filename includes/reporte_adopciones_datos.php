@@ -13,6 +13,9 @@
  *     tienen código) o, si no hay, el del libro.
  *   - Descuento promedio: promedio de descuento_d de los libros definidos (o de descuento si da 0), en %.
  *   - Estado: recursos.cerrado (includes/adopcion_cerrada.php).
+ *
+ * Solo cuentan los colegios del calendario del periodo: una adopción montada en un periodo de otro calendario
+ * (p. ej. la 27-4 de un colegio B en 2027) no sale. Ver includes/periodo_calendario.php.
  */
 require_once __DIR__ . '/adopcion_cerrada.php';
 
@@ -57,7 +60,8 @@ function ra_filas(PDO $bdd, $idPeriodo, $estado = 'todas', $codZona = null, $emp
               JOIN libros l ON l.id = p.id_libro
               JOIN colegios c ON c.id = p.id_colegio
               LEFT JOIN zonas z ON z.codigo = c.cod_zona
-             WHERE p.id_periodo = ? AND p.definido = '1'";
+             WHERE p.id_periodo = ? AND p.definido = '1'
+               AND c.id_calendario = (SELECT pe.id_calendario FROM periodos pe WHERE pe.id = p.id_periodo)";
     $params = [$idPeriodo];
     if ($codZona !== null) {
         $sql .= " AND c.cod_zona = ?";
@@ -110,7 +114,10 @@ function ra_filas(PDO $bdd, $idPeriodo, $estado = 'todas', $codZona = null, $emp
             $asesorZona[$zona] = $stmtAsesor->fetch(PDO::FETCH_ASSOC) ?: null;
         }
         $u = $asesorZona[$zona];
-        $asesor = ($u && (int)$u['tipo'] === 6) ? (string)$primero['responsable'] : trim(($u['nombres'] ?? '') . ' ' . ($u['apellidos'] ?? ''));
+        $nombreUsuario = trim(($u['nombres'] ?? '') . ' ' . ($u['apellidos'] ?? ''));
+        $asesor = ($u && (int)$u['tipo'] === 6) ? trim((string)$primero['responsable']) : $nombreUsuario;
+        // Distribuidor sin responsable en el colegio: al menos el nombre del distribuidor, no la celda vacía.
+        if ($asesor === '') $asesor = $nombreUsuario;
 
         $valorNeto = 0.0;
         $sumaDescD = 0.0;
@@ -166,7 +173,8 @@ function ra_libros_consolidados(PDO $bdd, $idPeriodo, $estado = 'todas', $codZon
               JOIN libros l ON l.id = p.id_libro
               JOIN colegios c ON c.id = p.id_colegio
               LEFT JOIN editoriales e ON e.id = l.editorial
-             WHERE p.id_periodo = ? AND p.definido = '1'";
+             WHERE p.id_periodo = ? AND p.definido = '1'
+               AND c.id_calendario = (SELECT pe.id_calendario FROM periodos pe WHERE pe.id = p.id_periodo)";
     $params = [(int)$idPeriodo];
     if ($codZona !== null) {
         $sql .= " AND c.cod_zona = ?";

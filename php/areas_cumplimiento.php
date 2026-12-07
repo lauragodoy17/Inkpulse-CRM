@@ -4,6 +4,9 @@ ini_set('memory_limit', '200000M');
 	if (session_status() === PHP_SESSION_NONE) session_start();
 	require_once("registrar_historial.php");
 
+	require_once(__DIR__ . "/../includes/periodo_calendario.php");
+	exigir_periodo_del_colegio($bdd, $_POST["id_colegio"] ?? 0, $_POST["periodo"] ?? 0);
+
 	$id_usuario_h = intval($_SESSION["id"] ?? 0);
 	
 		$sql_periodo="SELECT id FROM periodos WHERE id='".$_POST["periodo"]."'";
