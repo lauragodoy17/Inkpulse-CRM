@@ -8,7 +8,7 @@ $req_base = $bdd->prepare("SELECT id FROM devoluciones_v WHERE id='".$id_pedido.
 $req_base->execute();
 $base = $req_base->fetch();
 
-$sql_ped = "SELECT pe.fecha, pe.tipo as petipo, pe.observaciones, pe.cliente,
+$sql_ped = "SELECT pe.fecha, pe.estado as idestado, pe.tipo as petipo, pe.observaciones, pe.novedades, pe.cliente,
                    z.codigo as codzona, z.zona, c.id as cid, c.colegio, c.sub_zona, c.responsable,
                    cal.calendario,
                    u.nombres, u.apellidos, u.tipo, e.id as eid, e.estado
@@ -27,7 +27,7 @@ $n_cole  = ($pedido !== false) ? 1 : 0;
 if ($n_cole > 0) {
     $sql_libros = "SELECT pe.id, l.id as libroid, l.id_grado, l.libro, l.precio, l.isbn,
                           m.materia, lp.cantidad, p.cod_area, p.descuento, p.descuento_d,
-                          p.tasa_compra_d, lp.cod_pedido, lp.id as lpid
+                          p.tasa_compra_d, lp.cod_pedido, lp.id as lpid, lp.cant_recibida
                    FROM devoluciones_v pe
                    LEFT JOIN libros_devol_v lp ON lp.cod_pedido=pe.codigo
                    LEFT JOIN libros l ON l.id=lp.id_libro
@@ -48,7 +48,7 @@ if ($n_cole > 0) {
     $observaciones = null;
 } else {
     $sql_libros = "SELECT pe.id, l.id as libroid, l.id_grado, l.libro, l.precio, l.isbn,
-                          m.materia, lp.cantidad, lp.id as lpid, '' as cod_area,
+                          m.materia, lp.cantidad, lp.id as lpid, lp.cant_recibida, '' as cod_area,
                           0 as descuento, '0.0000' as descuento_d, 0 as tasa_compra_d
                    FROM devoluciones_v pe
                    JOIN libros_devol_v lp ON lp.cod_pedido=pe.codigo
@@ -58,7 +58,7 @@ if ($n_cole > 0) {
     $req_cli = $bdd->prepare("SELECT c.cliente FROM clientes c JOIN devoluciones_v d ON c.id=d.cliente WHERE d.id='".$id_pedido."'");
     $req_cli->execute();
     $cliente = $req_cli->fetch();
-    $req_obs = $bdd->prepare("SELECT estado, observaciones FROM devoluciones_v WHERE id='".$id_pedido."'");
+    $req_obs = $bdd->prepare("SELECT estado, observaciones, novedades FROM devoluciones_v WHERE id='".$id_pedido."'");
     $req_obs->execute();
     $observaciones = $req_obs->fetch();
 }
@@ -400,6 +400,10 @@ if ($n_cole > 0) {
       tr    { page-break-inside: avoid; }
       textarea { overflow:visible !important; white-space:pre-wrap !important; }
     }
+
+    input[type=number] { -moz-appearance:textfield; }
+    input[type=number]::-webkit-inner-spin-button,
+    input[type=number]::-webkit-outer-spin-button { -webkit-appearance:none; margin:0; }
   </style>
 </head>
 <body>
@@ -587,6 +591,7 @@ if ($n_cole > 0) {
           <span class="lm-count-badge"><?= count($libros) ?> libro(s) &middot; Total: <?= $total_cantidad ?></span>
         </div>
         <div class="table-responsive px-2 pb-2">
+        <form method="POST" action="php/recibir_devol.php" id="form_pedido">
           <table class="table table-sm table-hover" id="dc-table">
             <thead>
               <tr>
@@ -599,6 +604,7 @@ if ($n_cole > 0) {
                 <th>Descuento</th>
                 <th>Precio facturación</th>
                 <th>Cantidad</th>
+                <th>Cantidad recibida</th>
                 <th>Valor</th>
               </tr>
             </thead>
@@ -612,8 +618,6 @@ if ($n_cole > 0) {
                 $libro['cantidad'] = $fila_dev['cantidad'];
                 $desc       = ($libro['descuento_d'] === '0.0000' || $libro['descuento_d'] == 0) ? $libro['descuento'] : $libro['descuento_d'];
                 $precio_fact = $libro['precio'] - ($libro['precio'] * $desc);
-                $v_venta     = $precio_fact * $libro['cantidad'];
-                $total_v_sum += $v_venta;
                 $total_c_sum += $libro['cantidad'];
                 // Encabezado del grupo: DataTables no admite filas con colspan en el tbody, así que va en un atributo de la
                 // primera fila del grupo y se inserta al dibujar la tabla (drawCallback).
@@ -652,6 +656,26 @@ if ($n_cole > 0) {
                 <td><?= $desc_pct ?> %</td>
                 <td>$ <?= number_format($precio_fact, 0, ',', '.') ?></td>
                 <td><?= $libro['cantidad'] ?></td>
+
+                <input type="hidden" name="lib_p[]" id="l<?= $libro['lpid'] ?>" >
+                <input type="hidden" name="devolucion" value="<?= $libro['id'] ?>" >
+                <?php if ($pedido['idestado'] ==1) {
+                    $v_venta= $precio_fact * $libro['cantidad'];
+                ?>
+                    <td class="print-col-cantaprob<?= $ph_cant_aprob ?>" style="text-align:center">
+                      <input type="number" id="c<?= $libro['lpid'] ?>" required class="ap-qty-input"
+                        data-lpid="<?= $libro['lpid'] ?>" data-solicitada="<?= intval($lb['cantidad_aprob']) ?>" value="<?= htmlspecialchars($lb['cantidad_aprob']) ?>">
+                    </td>
+                <?php }else{
+                    $v_venta= $precio_fact * $libro['cant_recibida'];
+                    $total_rec_sum += $libro['cant_recibida'];
+                ?>
+
+                    <td><?= $libro['cant_recibida'] ?></td>
+                <?php }
+                    $total_v_sum += $v_venta;
+                ?>
+
                 <td>$ <?= number_format($v_venta, 0, ',', '.') ?></td>
               </tr>
               <?php endforeach; ?>
@@ -661,16 +685,18 @@ if ($n_cole > 0) {
                 <td></td>
                 <td></td>
                 <td></td>
+                <td></td>
                 <td class="d-print-none"></td>
                 <td></td>
-                <td></td>
-                <td></td>
+                <td></td> 
                 <td style="text-align:right;padding-right:16px;"><strong>Total:</strong></td>
                 <td><strong><?= $total_c_sum ?></strong></td>
+                <td><strong><?= $total_rec_sum ?></strong></td>
                 <td><strong>$ <?= number_format($total_v_sum, 0, ',', '.') ?></strong></td>
               </tr>
             </tfoot>
           </table>
+      
         </div>
       </div>
 
@@ -681,6 +707,14 @@ if ($n_cole > 0) {
         </div>
         <div class="px-4 py-3">
           <textarea class="form-control" rows="3" readonly><?= htmlspecialchars($n_cole > 0 ? ($pedido['observaciones'] ?? '') : ($observaciones['observaciones'] ?? '')) ?></textarea>
+        </div>
+      </div>
+      <div class="modern-card mb-3">
+        <div class="card-head">
+          <h5><i class="bi bi-chat-text mr-2"></i> Novedades recepción</h5>
+        </div>
+        <div class="px-4 py-3">
+          <textarea class="form-control" required rows="3" name="novedades"><?= htmlspecialchars($n_cole > 0 ? ($pedido['novedades'] ?? '') : ($observaciones['novedades'] ?? '')) ?></textarea>
         </div>
       </div>
 
@@ -714,7 +748,9 @@ if ($n_cole > 0) {
 
         if ($can_anular)  echo '<button class="mc-btn mc-btn-red"   id="rechazar" type="button"><i class="bi bi-x-circle"></i> Anular</button>';
         // 2026-12-04: "Recibir" es igual para venta directa y para el resto (antes llevaba al paso 5 del formato).
-        if ($can_recibir) echo '<button class="mc-btn mc-btn-green"  id="aprobar"  type="button"><i class="bi bi-check-circle"></i> Recibir</button>';
+        //if ($can_recibir) echo '<button class="mc-btn mc-btn-green"  id="aprobar"  type="button"><i class="bi bi-check-circle"></i> Recibir</button>';
+        if ($can_recibir) echo '<button class="mc-btn mc-btn-green"   type=""><i class="bi bi-check-circle"></i> Recibir</button>';
+        echo "</form>";
         if ($can_proceso) echo '<button class="mc-btn mc-btn-amber"  id="proceso"  type="button"><i class="bi bi-arrow-repeat"></i> En proceso</button>';
         ?>
         <?php if ($is_admin && $op == 0): ?>
@@ -835,6 +871,12 @@ window.addEventListener('beforeprint', function () {
     data: 'feid=<?= date('Y-m-d H:i:s') ?>/<?= $id_pedido ?>',
     dataType: 'html'
   });
+});
+
+$(document).on('keyup change', '.ap-qty-input', function() {
+    var lpid = $(this).data('lpid');
+    var cant = $(this).val();
+    $('#l' + lpid).val(cant + '/' + lpid);
 });
 <?php endif; ?>
 </script>

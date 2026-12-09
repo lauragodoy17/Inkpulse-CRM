@@ -71,9 +71,11 @@ $estilo_negrita = array(
 		$objSpreadsheet->getActiveSheet()->SetCellValue("F4", "Colegio");
 		$objSpreadsheet->getActiveSheet()->SetCellValue("G4", "Cliente");
 		$objSpreadsheet->getActiveSheet()->SetCellValue("H4", "Tipo");
-		$objSpreadsheet->getActiveSheet()->SetCellValue("I4", "Cantidad de Libros");
-		$objSpreadsheet->getActiveSheet()->SetCellValue("J4", "OP");
-		$objSpreadsheet->getActiveSheet()->SetCellValue("K4", "Observaciones");
+		$objSpreadsheet->getActiveSheet()->SetCellValue("I4", "Cantidad");
+		$objSpreadsheet->getActiveSheet()->SetCellValue("J4", "Cantidad recibida");
+		$objSpreadsheet->getActiveSheet()->SetCellValue("K4", "OP");
+		$objSpreadsheet->getActiveSheet()->SetCellValue("L4", "Observaciones");
+		$objSpreadsheet->getActiveSheet()->SetCellValue("M4", "Novedades recebción");
 
 
 	//}
@@ -107,7 +109,7 @@ $estilo_negrita = array(
 
 	
 
-	$objSpreadsheet->getActiveSheet()->getStyle('A4:K4')->applyFromArray([
+	$objSpreadsheet->getActiveSheet()->getStyle('A4:M4')->applyFromArray([
 	    'fill' => [
 	        'fillType' => Fill::FILL_SOLID,
 	        'startColor' => [
@@ -121,7 +123,7 @@ $estilo_negrita = array(
 
     //if ($_POST["usuario"]==0) {
 
-    	$sql="SELECT d.id, d.fecha, d.observaciones,d.codigo, d.fecha_impre, d.fecha_proceso, d.tipo as dtipo, c.cliente, e.id as eid,e.estado, CONCAT(u.nombres, ' ',u.apellidos) as promotor, i.colegio FROM devoluciones_v d JOIN clientes c ON c.id=d.cliente JOIN estados_dev e ON d.estado=e.id JOIN usuarios u ON d.id_usuario=u.id LEFT JOIN colegios i ON i.id=d.id_colegio WHERE d.fecha BETWEEN '".$desde."' AND '".$hasta."' ORDER BY d.id DESC";
+    	$sql="SELECT d.id, d.fecha, d.observaciones, d.novedades,d.codigo, d.fecha_impre, d.fecha_proceso, d.tipo as dtipo, c.cliente, e.id as eid,e.estado, CONCAT(u.nombres, ' ',u.apellidos) as promotor, i.colegio FROM devoluciones_v d JOIN clientes c ON c.id=d.cliente JOIN estados_dev e ON d.estado=e.id JOIN usuarios u ON d.id_usuario=u.id LEFT JOIN colegios i ON i.id=d.id_colegio WHERE d.fecha BETWEEN '".$desde."' AND '".$hasta."' ORDER BY d.id DESC";
 
 
     //}
@@ -141,10 +143,11 @@ $estilo_negrita = array(
 	$cant_map_dvc = []; $op_map_dvc = [];
 	if (!empty($devol_ids)) {
 	    $ph_dv = implode(',', array_fill(0, count($devol_codes), '?'));
-	    $req_cant_dvc = $bdd->prepare("SELECT cod_pedido, SUM(cantidad) as cant FROM libros_devol_v WHERE cod_pedido IN ($ph_dv) GROUP BY cod_pedido");
+	    $req_cant_dvc = $bdd->prepare("SELECT cod_pedido, SUM(cantidad) as cant, SUM(cant_recibida) as cant_reci FROM libros_devol_v WHERE cod_pedido IN ($ph_dv) GROUP BY cod_pedido");
 	    $req_cant_dvc->execute($devol_codes);
 	    foreach ($req_cant_dvc->fetchAll(PDO::FETCH_ASSOC) as $row)
 	        $cant_map_dvc[$row['cod_pedido']] = $row['cant'];
+	    	$rec_map_dvc[$row['cod_pedido']] = $row['cant_reci'];
 
 	    $ph_dv2 = implode(',', array_fill(0, count($devol_ids), '?'));
 	    $req_op_dvc = $bdd->prepare("SELECT id_devol_v, id, estado, fecha_at FROM ordenes_pedidos WHERE id_devol_v IN ($ph_dv2) AND estado!=4");
@@ -157,6 +160,7 @@ $estilo_negrita = array(
 	foreach($devoluciones as $devolucion) {
 
 		$cantidades = ['cant' => $cant_map_dvc[$devolucion["codigo"]] ?? 0];
+		$recibidas = ['cant_reci' => $rec_map_dvc[$devolucion["codigo"]] ?? 0];
 		$n_op       = $op_map_dvc[$devolucion["id"]] ?? null;
 		$op         = $n_op ? 1 : 0;
 
@@ -192,13 +196,21 @@ $estilo_negrita = array(
 			}
 			
 			$objSpreadsheet->getActiveSheet()->SetCellValue("I$conta", "$cantidades[cant]");
-			if ($op !=0) {
-				$objSpreadsheet->getActiveSheet()->SetCellValue("J$conta", "$n_op[id]");
+
+			if ($recibidas["cant_reci"] > 0) {
+				$objSpreadsheet->getActiveSheet()->SetCellValue("J$conta", "$recibidas[cant_reci]");
 			}else{
-				$objSpreadsheet->getActiveSheet()->SetCellValue("J$conta", "No");
+				$objSpreadsheet->getActiveSheet()->SetCellValue("J$conta", "No aplica");
 			}
 			
-			$objSpreadsheet->getActiveSheet()->SetCellValue("K$conta", "$devolucion[observaciones]");
+			if ($op !=0) {
+				$objSpreadsheet->getActiveSheet()->SetCellValue("K$conta", "$n_op[id]");
+			}else{
+				$objSpreadsheet->getActiveSheet()->SetCellValue("K$conta", "No");
+			}
+			
+			$objSpreadsheet->getActiveSheet()->SetCellValue("L$conta", "$devolucion[observaciones]");
+			$objSpreadsheet->getActiveSheet()->SetCellValue("M$conta", "$devolucion[novedades]");
 
 
 		//}

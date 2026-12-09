@@ -71,25 +71,27 @@ $estilo_negrita = array(
 	$objSpreadsheet->getActiveSheet()->SetCellValue("I4", "Descuento");
 	$objSpreadsheet->getActiveSheet()->SetCellValue("J4", "Precio Facturación");
 	$objSpreadsheet->getActiveSheet()->SetCellValue("K4", "Cantidad");
-	$objSpreadsheet->getActiveSheet()->SetCellValue("L4", "Valor");
-	$objSpreadsheet->getActiveSheet()->SetCellValue("M4", "Observaciones");
+	$objSpreadsheet->getActiveSheet()->SetCellValue("L4", "Cantidad recibida");
+	$objSpreadsheet->getActiveSheet()->SetCellValue("M4", "Valor");
+	$objSpreadsheet->getActiveSheet()->SetCellValue("N4", "Observaciones");
+	$objSpreadsheet->getActiveSheet()->SetCellValue("O4", "Novedades");
 
 
-	$objSpreadsheet->getActiveSheet()->getStyle('A4:M4')->applyFromArray([
+	$objSpreadsheet->getActiveSheet()->getStyle('A4:O4')->applyFromArray([
 	    'fill' => [
 	        'fillType' => Fill::FILL_SOLID,
 	        'startColor' => [
 	            'rgb' => '00FF84'
 	        ]
 	    ]
-	]);;
+	]);
 
 	$desde=$_POST['desde']." 00:00:00";
     $hasta=$_POST['hasta']." 23:59:59";
 
   
 
-    $sql = "SELECT pe.id, pe.fecha, c.colegio,pe.estado,pe.observaciones, l.id as libroid, l.id_grado, l.libro, l.precio, l.isbn, m.materia, lp.cantidad, p.cod_area, p.descuento_d,lp.id as lpid, CONCAT(u.nombres, ' ',u.apellidos) as promotor FROM 	devoluciones_v pe JOIN libros_devol_v lp ON lp.cod_pedido=pe.codigo JOIN libros l ON l.id=lp.id_libro JOIN materias m ON l.id_materia=m.id LEFT JOIN presupuestos p ON p.id_colegio=pe.id_colegio AND p.id_libro=lp.id_libro AND pe.id_periodo=p.id_periodo LEFT JOIN colegios c ON c.id=p.id_colegio JOIN usuarios u ON pe.id_usuario=u.id WHERE pe.fecha BETWEEN '".$desde."' AND '".$hasta."' ORDER BY pe.id;";
+    $sql = "SELECT pe.id, pe.fecha, c.colegio,pe.estado,pe.observaciones, pe.novedades, l.id as libroid, l.id_grado, l.libro, l.precio, l.isbn, m.materia, lp.cantidad, lp.cant_recibida, p.cod_area, p.descuento_d,lp.id as lpid, CONCAT(u.nombres, ' ',u.apellidos) as promotor FROM 	devoluciones_v pe JOIN libros_devol_v lp ON lp.cod_pedido=pe.codigo JOIN libros l ON l.id=lp.id_libro JOIN materias m ON l.id_materia=m.id LEFT JOIN presupuestos p ON p.id_colegio=pe.id_colegio AND p.id_libro=lp.id_libro AND pe.id_periodo=p.id_periodo LEFT JOIN colegios c ON c.id=p.id_colegio JOIN usuarios u ON pe.id_usuario=u.id WHERE pe.fecha BETWEEN '".$desde."' AND '".$hasta."' ORDER BY pe.id;";
 
     
 
@@ -111,11 +113,11 @@ $estilo_negrita = array(
 
 
 
-	    $v_venta=$precio_fact * $libro["cantidad"];
+	    
 	    $libro["cantidad_aprob"]=$libro["cantidad"];
 
 
-        $total_venta[]=$v_venta;
+        
         $total_cantidad[]=$libro["cantidad"];
 
 		$estado = ['estado' => $estados_map[$libro["estado"]] ?? ''];
@@ -132,8 +134,20 @@ $estilo_negrita = array(
 		$objSpreadsheet->getActiveSheet()->SetCellValue("I$conta", "$descuento");
 		$objSpreadsheet->getActiveSheet()->SetCellValue("J$conta", "$precio_fact");
 		$objSpreadsheet->getActiveSheet()->SetCellValue("K$conta", "$libro[cantidad]");
-		$objSpreadsheet->getActiveSheet()->SetCellValue("L$conta", "$v_venta");
-		$objSpreadsheet->getActiveSheet()->SetCellValue("M$conta", "$libro[observaciones]");
+		if ($libro["cant_recibida"] > 0) {
+			$objSpreadsheet->getActiveSheet()->SetCellValue("L$conta", "$libro[cant_recibida]");
+			$v_venta=$precio_fact * $libro["cant_recibida"];
+			$total_recibida[]=$libro["cant_recibida"];
+		}else{
+			$v_venta=$precio_fact * $libro["cantidad"];
+			$objSpreadsheet->getActiveSheet()->SetCellValue("L$conta", "No aplica");
+		}
+		
+		$total_venta[]=$v_venta;
+
+		$objSpreadsheet->getActiveSheet()->SetCellValue("M$conta", "$v_venta");
+		$objSpreadsheet->getActiveSheet()->SetCellValue("N$conta", "$libro[observaciones]");
+		$objSpreadsheet->getActiveSheet()->SetCellValue("O$conta", "$libro[novedades]");
 
 
 		$conta++;
@@ -141,12 +155,14 @@ $estilo_negrita = array(
 
 	$total_v=array_sum($total_venta);
     $total_c=array_sum($total_cantidad);
+    $total_reci=array_sum($total_recibida);
 
-    $objSpreadsheet->getActiveSheet()->getStyle('I'.$conta.':L'.$conta)->applyFromArray($estilo_negrita);
+    $objSpreadsheet->getActiveSheet()->getStyle('I'.$conta.':M'.$conta)->applyFromArray($estilo_negrita);
 
     $objSpreadsheet->getActiveSheet()->SetCellValue("J$conta", "Total");
 	$objSpreadsheet->getActiveSheet()->SetCellValue("K$conta", "$total_c");
-	$objSpreadsheet->getActiveSheet()->SetCellValue("L$conta", "$total_v");
+	$objSpreadsheet->getActiveSheet()->SetCellValue("L$conta", "$total_reci");
+	$objSpreadsheet->getActiveSheet()->SetCellValue("M$conta", "$total_v");
 
 	$objSpreadsheet->getActiveSheet()->getStyle("J5:J$conta")
         ->getNumberFormat()
@@ -160,7 +176,7 @@ $estilo_negrita = array(
         '_("$"* #,##0_);_("$"* \(#,##0\);_("$"* "-"??_);_(@_)'
     );
 
-    $objSpreadsheet->getActiveSheet()->getStyle("L5:L$conta")
+    $objSpreadsheet->getActiveSheet()->getStyle("M5:M$conta")
         ->getNumberFormat()
         ->setFormatCode(
         '_("$"* #,##0_);_("$"* \(#,##0\);_("$"* "-"??_);_(@_)'
