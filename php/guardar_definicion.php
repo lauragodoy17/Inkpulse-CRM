@@ -222,27 +222,53 @@
 				
 	}
 
-	// Manejo de los archivos del acuerdo de adopción (máx. 3, solo para tipos 1, 3, 10).
-	// El input es múltiple (archivo_adopcion[]); si llegan archivos nuevos reemplazan por
-	// completo el set anterior (igual que el archivo único reemplazaba al suyo), en vez de
-	// acumularse sobre los ya guardados.
+	// Archivos del acuerdo de adopción (máx. 3 en total, solo para tipos 1, 3, 10).
+	// Los archivos nuevos se SUMAN a los ya guardados (no los reemplazan); los marcados con
+	// "Quitar" (quitar_archivo[] = archivo/archivo2/archivo3) se sacan del registro. Al final
+	// la lista se compacta en archivo, archivo2, archivo3.
+	$campos_archivo   = ['archivo', 'archivo2', 'archivo3'];
 	$archivos_subidos = ['', '', ''];
-	if (in_array($_SESSION['tipo'], [1, 3, 10]) && isset($_FILES['archivo_adopcion']) && is_array($_FILES['archivo_adopcion']['name'])) {
-		$uploads_dir = dirname(__DIR__) . '/uploads/adopciones/';
-		if (!is_dir($uploads_dir)) {
-			mkdir($uploads_dir, 0755, true);
+	$hay_archivos_nuevos = false;
+	if (in_array($_SESSION['tipo'], [1, 3, 10])) {
+		$req_arch = $bdd->prepare("SELECT archivo, archivo2, archivo3 FROM recursos WHERE id_periodo=? AND id_colegio=? LIMIT 1");
+		$req_arch->execute([(int)$_POST['periodo'], (int)$_POST['id_colegio']]);
+		$arch_actuales = $req_arch->fetch(PDO::FETCH_ASSOC) ?: [];
+		$quitar = array_intersect((array)($_POST['quitar_archivo'] ?? []), $campos_archivo);
+
+		$conservados = [];
+		foreach ($campos_archivo as $campo_arch) {
+			$ruta = (string)($arch_actuales[$campo_arch] ?? '');
+			if ($ruta !== '' && !in_array($campo_arch, $quitar, true)) $conservados[] = $ruta;
 		}
-		$total_subidos = min(count($_FILES['archivo_adopcion']['name']), 3);
-		for ($i = 0; $i < $total_subidos; $i++) {
-			if ($_FILES['archivo_adopcion']['error'][$i] !== UPLOAD_ERR_OK) continue;
-			$ext      = strtolower(pathinfo($_FILES['archivo_adopcion']['name'][$i], PATHINFO_EXTENSION));
-			$filename = 'adop_' . intval($_POST['id_colegio']) . '_' . intval($_POST['periodo']) . '_' . time() . '_' . $i . '.' . $ext;
-			if (move_uploaded_file($_FILES['archivo_adopcion']['tmp_name'][$i], $uploads_dir . $filename)) {
-				$archivos_subidos[$i] = 'uploads/adopciones/' . $filename;
+		$hay_archivos_nuevos = count($quitar) > 0;
+
+		if (isset($_FILES['archivo_adopcion']) && is_array($_FILES['archivo_adopcion']['name'])) {
+			$uploads_dir = dirname(__DIR__) . '/uploads/adopciones/';
+			if (!is_dir($uploads_dir)) {
+				mkdir($uploads_dir, 0755, true);
+			}
+			$total = count($_FILES['archivo_adopcion']['name']);
+			for ($i = 0; $i < $total && count($conservados) < 3; $i++) {
+				if ($_FILES['archivo_adopcion']['error'][$i] !== UPLOAD_ERR_OK) continue;
+				// Se conserva el nombre original del archivo; para que dos archivos con el mismo nombre
+				// no se pisen, cada uno va en su propia carpeta: uploads/adopciones/<colegio>_<periodo>_<time>_<i>/<nombre>.
+				$original = basename(str_replace('\\', '/', (string)$_FILES['archivo_adopcion']['name'][$i]));
+				// Se quitan solo los caracteres no válidos en un nombre de archivo y las comillas (la ruta va en el SQL).
+				$original = trim(preg_replace('/[\x00-\x1F\/\\\\:*?"<>|\'`]+/u', '_', $original), " .");
+				$ext      = strtolower(pathinfo($original, PATHINFO_EXTENSION));
+				if (!in_array($ext, ['pdf', 'jpg', 'jpeg', 'png', 'doc', 'docx', 'xls', 'xlsx'], true)) continue;
+				$base     = mb_substr(pathinfo($original, PATHINFO_FILENAME), 0, 140);
+				$original = ($base !== '' ? $base : 'acuerdo') . '.' . $ext;
+				$carpeta  = intval($_POST['id_colegio']) . '_' . intval($_POST['periodo']) . '_' . time() . '_' . $i;
+				if (!is_dir($uploads_dir . $carpeta) && !mkdir($uploads_dir . $carpeta, 0755, true)) continue;
+				if (move_uploaded_file($_FILES['archivo_adopcion']['tmp_name'][$i], $uploads_dir . $carpeta . '/' . $original)) {
+					$conservados[] = 'uploads/adopciones/' . $carpeta . '/' . $original;
+					$hay_archivos_nuevos = true;
+				}
 			}
 		}
+		$archivos_subidos = array_pad(array_slice($conservados, 0, 3), 3, '');
 	}
-	$hay_archivos_nuevos = ($archivos_subidos[0] !== '' || $archivos_subidos[1] !== '' || $archivos_subidos[2] !== '');
 
 	$sql_rec = "SELECT id FROM recursos WHERE id_periodo='".$_POST["periodo"]."' AND id_colegio='".$_POST["id_colegio"]."'";
 

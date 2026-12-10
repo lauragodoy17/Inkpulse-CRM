@@ -450,6 +450,10 @@
   .adop-footer-form .adop-file-label.has-file { border-color: #16a34a; background: #f0fdf4; color: #15803d; }
   .adop-footer-form input[type="file"] { display: none; }
   .adop-file-name { font-size: 0.79rem; color: #6366f1; margin-top: 5px; font-weight: 600; word-break: break-all; }
+  .adop-file-guardado { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .adop-file-guardado.quitado a { text-decoration: line-through; color: #94a3b8; }
+  .adop-file-quitar { font-size: 0.74rem; font-weight: 500; color: #dc2626; margin: 0; cursor: pointer; white-space: nowrap; }
+  .adop-file-quitar input { vertical-align: middle; margin-right: 2px; }
 
   /* Controles del footer con borde más visible */
   .adop-footer-form select.form-control,
@@ -2342,31 +2346,38 @@ JS;
                               $archivos_existentes = [];
                               if ($count > 0) {
                                   foreach (['archivo', 'archivo2', 'archivo3'] as $campo_arch) {
-                                      if (!empty($recursos[$campo_arch])) $archivos_existentes[] = $recursos[$campo_arch];
+                                      if (!empty($recursos[$campo_arch])) $archivos_existentes[$campo_arch] = $recursos[$campo_arch];
                                   }
                               }
                               $arch_existente = count($archivos_existentes) > 0;
                               $periodo_activo = $_GET["f_cierre"] > date("Y-m-d") && !$adop_cerrada;
 
                               if ($periodo_activo) {
-                                  // Periodo activo: upload interactivo
+                                  // Periodo activo: los archivos nuevos se suman a los ya guardados (máx. 3 en total);
+                                  // cada archivo guardado se puede marcar para quitarlo al guardar.
+                                  $arch_libres = 3 - count($archivos_existentes);
                                   $arch_label_class = $arch_existente ? ' has-file' : '';
-                                  $arch_icon_text   = $arch_existente
-                                      ? '<i class="bi bi-check-circle-fill" style="font-size:1.2rem;"></i><span id="adop-file-text">Documentos cargados — clic para reemplazar</span>'
-                                      : '<i class="bi bi-cloud-upload" style="font-size:1.2rem;"></i><span id="adop-file-text">Haz clic para seleccionar hasta 3 archivos</span>';
-                                  $arch_name_html = '<p class="adop-file-name" id="adop-file-name">'
-                                      . implode('<br>', array_map(function ($a) {
-                                          return '<a href="'.htmlspecialchars($a).'" target="_blank" rel="noopener">'.htmlspecialchars(basename($a)).'</a>';
-                                      }, $archivos_existentes))
-                                      . '</p>';
-                                  //$arch_req_badge = $arch_existente ? '' : ' <span style="color:#dc2626">*</span>';
+                                  $arch_icon_text   = $arch_libres > 0
+                                      ? '<i class="bi bi-cloud-upload" style="font-size:1.2rem;"></i><span id="adop-file-text">'
+                                        . ($arch_existente ? 'Clic para agregar otro archivo (quedan '.$arch_libres.')' : 'Haz clic para seleccionar hasta 3 archivos') . '</span>'
+                                      : '<i class="bi bi-check-circle-fill" style="font-size:1.2rem;"></i><span id="adop-file-text">Máximo 3 archivos — quita uno para agregar otro</span>';
+                                  $arch_guardados_html = '';
+                                  foreach ($archivos_existentes as $campo_arch => $a) {
+                                      $arch_guardados_html .= '<div class="adop-file-guardado">'
+                                          . '<a href="'.htmlspecialchars(implode('/', array_map('rawurlencode', explode('/', $a)))).'" target="_blank" rel="noopener">'.htmlspecialchars(basename($a)).'</a>'
+                                          . '<label class="adop-file-quitar" title="Quitar este archivo al guardar">'
+                                          . '<input type="checkbox" name="quitar_archivo[]" value="'.$campo_arch.'" class="adop-quitar-chk"> Quitar</label>'
+                                          . '</div>';
+                                  }
+                                  $arch_name_html = '<div class="adop-file-name">'.$arch_guardados_html.'</div>'
+                                      . '<p class="adop-file-name" id="adop-file-name"></p>';
                                   $arch_req_badge = $arch_existente ? '' : ' ';
 
                                   echo '<div class="col-sm-4">
                                           <span class="form-label-sm">
                                             <i class="bi bi-paperclip"></i> Acuerdo de adopción'.$arch_req_badge.' <span class="text-muted" style="font-weight:400;">(máx. 3 archivos)</span>
                                           </span>
-                                          <label class="adop-file-label'.$arch_label_class.'" id="adop-file-label" for="archivo_adopcion">
+                                          <label class="adop-file-label'.$arch_label_class.'" id="adop-file-label" for="archivo_adopcion" data-guardados="'.count($archivos_existentes).'">
                                             '.$arch_icon_text.'
                                           </label>
                                           <input type="file" name="archivo_adopcion[]" id="archivo_adopcion" multiple
@@ -2382,7 +2393,7 @@ JS;
                                           </span>';
                                   if ($archivos_existentes) {
                                       foreach ($archivos_existentes as $a) {
-                                          echo '<p class="adop-file-name"><i class="bi bi-file-earmark-check" style="color:#16a34a;margin-right:4px;"></i><a href="'.htmlspecialchars($a).'" target="_blank" rel="noopener">'.htmlspecialchars(basename($a)).'</a></p>';
+                                          echo '<p class="adop-file-name"><i class="bi bi-file-earmark-check" style="color:#16a34a;margin-right:4px;"></i><a href="'.htmlspecialchars(implode('/', array_map('rawurlencode', explode('/', $a)))).'" target="_blank" rel="noopener">'.htmlspecialchars(basename($a)).'</a></p>';
                                       }
                                   } else {
                                       echo '<p class="text-muted" style="font-size:.82rem;"><i class="bi bi-dash-circle"></i> Sin documento adjunto</p>';
@@ -3439,25 +3450,59 @@ JS;
         }
     });
 
-    // ── Campo de archivo: mostrar nombres seleccionados (máx. 3) ─
-    $('#archivo_adopcion').on('change', function() {
+    // ── Campo de archivo: los nuevos se suman a los guardados (máx. 3 en total) ─
+    function adArchivosLibres() {
+        var guardados = parseInt($('#adop-file-label').data('guardados'), 10) || 0;
+        return 3 - guardados + $('.adop-quitar-chk:checked').length;
+    }
+    function adPintarArchivos() {
+        var input = document.getElementById('archivo_adopcion');
+        if (!input) return;
         var $label = $('#adop-file-label');
-        var $name  = $('#adop-file-name');
-        if (this.files && this.files.length > 3) {
-            adToast('Máximo 3 archivos para el acuerdo de adopción.', 'error');
-            $(this).val('');
-            return;
-        }
-        if (this.files && this.files.length > 0) {
-            var nombres = Array.prototype.map.call(this.files, function(f) { return f.name; });
-            $('#adop-file-text').text(this.files.length + (this.files.length > 1 ? ' archivos seleccionados' : ' archivo seleccionado'));
-            $name.html(nombres.map(function(n) { return $('<div>').text(n).html(); }).join('<br>'));
+        var libres = adArchivosLibres();
+        var guardados = parseInt($label.data('guardados'), 10) || 0;
+        var n = input.files ? input.files.length : 0;
+        if (n > 0) {
+            var nombres = Array.prototype.map.call(input.files, function(f) { return f.name; });
+            $('#adop-file-text').text(n + (n > 1 ? ' archivos nuevos seleccionados' : ' archivo nuevo seleccionado'));
+            $('#adop-file-name').html(nombres.map(function(x) { return '+ ' + $('<div>').text(x).html(); }).join('<br>'));
             $label.addClass('has-file');
         } else {
-            $('#adop-file-text').text('Haz clic para seleccionar hasta 3 archivos');
-            $name.text('');
-            $label.removeClass('has-file');
+            $('#adop-file-name').text('');
+            var quedan = guardados - $('.adop-quitar-chk:checked').length;
+            if (libres > 0) {
+                $('#adop-file-text').text(quedan > 0
+                    ? 'Clic para agregar otro archivo (quedan ' + libres + ')'
+                    : 'Haz clic para seleccionar hasta 3 archivos');
+            } else {
+                $('#adop-file-text').text('Máximo 3 archivos — quita uno para agregar otro');
+            }
+            $label.toggleClass('has-file', quedan > 0);
         }
+    }
+    $('#adop-file-label').on('click', function(e) {
+        if (adArchivosLibres() <= 0) {
+            e.preventDefault();
+            adToast('Ya hay 3 archivos. Marca "Quitar" en uno para poder agregar otro.', 'error');
+        }
+    });
+    $('#archivo_adopcion').on('change', function() {
+        var libres = adArchivosLibres();
+        if (this.files && this.files.length > libres) {
+            adToast(libres > 0 ? 'Solo puedes agregar ' + libres + ' archivo' + (libres > 1 ? 's' : '') + ' más (máx. 3 en total).'
+                               : 'Ya hay 3 archivos. Marca "Quitar" en uno para poder agregar otro.', 'error');
+            $(this).val('');
+        }
+        adPintarArchivos();
+    });
+    $(document).on('change', '.adop-quitar-chk', function() {
+        $(this).closest('.adop-file-guardado').toggleClass('quitado', this.checked);
+        var input = document.getElementById('archivo_adopcion');
+        if (!this.checked && input && input.files && input.files.length > adArchivosLibres()) {
+            $(input).val('');
+            adToast('Se limpió la selección de archivos nuevos porque supera el máximo de 3.', 'error');
+        }
+        adPintarArchivos();
     });
 
     // ── Validar archivo antes de guardar adopciones ──────────────
