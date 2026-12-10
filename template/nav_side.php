@@ -757,6 +757,7 @@ register_shutdown_function(function () use ($bdd) {
 										<li><a href="reporte_valoriza.php">Valorización libro a libro</a></li>
 										<li><a href="reporte_valoriza_global.php">Valorización global</a></li>
 										<li><a href="reporte_mercado.php">Mercado editorial</a></li>
+										<li><a href="reporte_mercado_colegio.php">Mercado editorial por colegio (EUREKA)</a></li>
 										<?php if ($_SESSION["tipo"] != 1) { ?>
 											<li><a href="reporte_colocacion_usuario.php">Colocación</a></li>
 										<?php } ?>
