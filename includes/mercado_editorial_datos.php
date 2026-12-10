@@ -5,6 +5,30 @@
 
 define('MERCADO_DESCUENTO_DEFECTO', 20);
 
+// Cuando la editorial elegida es "OTRA", el nombre que escribe el usuario se guarda en
+// mercado_editorial.editorial_otra (columna creada aquí si aún no existe).
+function mercado_asegurar_columna_otra(PDO $bdd) {
+	static $hecho = false;
+	if ($hecho) return;
+	$hecho = true;
+	if (!$bdd->query("SHOW COLUMNS FROM mercado_editorial LIKE 'editorial_otra'")->fetch()) {
+		$bdd->exec("ALTER TABLE mercado_editorial ADD COLUMN editorial_otra VARCHAR(100) NOT NULL DEFAULT '' AFTER editorial");
+	}
+}
+
+// Id de la editorial "OTRA" (0 si no existe).
+function mercado_id_editorial_otra(PDO $bdd) {
+	static $id = null;
+	if ($id === null) $id = (int)$bdd->query("SELECT id FROM editoriales WHERE UPPER(TRIM(editorial))='OTRA' LIMIT 1")->fetchColumn();
+	return $id;
+}
+
+// Expresión SQL del nombre de la editorial a mostrar: "OTRA - <cuál>" si se escribió cuál; si no, el nombre de la tabla.
+// $m y $e son los alias de mercado_editorial y editoriales en la consulta.
+function mercado_sql_editorial($m = 'm', $e = 'e') {
+	return "IF($m.editorial_otra <> '', CONCAT($e.editorial, ' - ', $m.editorial_otra), $e.editorial)";
+}
+
 // Tasa por defecto (en %) del periodo según el grado: preescolar, primaria, 6°-9° y 10°-11°.
 function mercado_tasa_defecto($periodo, $id_grado) {
 	if ($id_grado < 4)  return (float)$periodo['t_preescolar'];
@@ -38,8 +62,9 @@ function mercado_periodo_abierto($periodo) {
 
 // Filas del mercado con alumnos del grado, valores efectivos (en %) y cálculos.
 function mercado_filas($bdd, $id_colegio, $periodo) {
+	mercado_asegurar_columna_otra($bdd);
 	$req = $bdd->prepare("SELECT m.id, m.id_grado, m.id_tipo_libro, m.libro, m.vigencia, m.precio, m.tasa_compra, m.descuento,
-	                             e.editorial, b.materia, c.grado, t.tipo
+	                             " . mercado_sql_editorial() . " AS editorial, b.materia, c.grado, t.tipo
 	                      FROM mercado_editorial m
 	                      JOIN editoriales e ON e.id = m.editorial
 	                      JOIN materias b    ON b.id = m.id_materia

@@ -65,10 +65,11 @@ if (in_array($tipo_sesion, [1, 2, 7], true)) {
     $asesor_label = excel_usuario_descarga($bdd);
 }
 
+mercado_asegurar_columna_otra($bdd);
 $sql = "SELECT m.id, m.id_colegio, m.id_grado, m.libro, m.precio, m.tasa_compra, m.descuento, m.id_usuario, m.created_at,
                c.colegio, c.dane, c.departamento, c.ciudad, c.sub_zona, z.zona,
                COALESCE(UPPER(CONCAT(owner.nombres, ' ', owner.apellidos)), 'Sin asesor asignado') as promotor,
-               e.editorial, NULL as tipo
+               " . mercado_sql_editorial() . " AS editorial, NULL as tipo
         FROM mercado_editorial m
         JOIN colegios c    ON c.id = m.id_colegio
         JOIN zonas z       ON z.codigo = c.cod_zona AND z.zona LIKE 'EUREKA%'

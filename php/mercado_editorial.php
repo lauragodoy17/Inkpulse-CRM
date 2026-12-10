@@ -17,9 +17,12 @@
 		exit;
 	}
 
-	$sql = "INSERT INTO mercado_editorial(id_periodo, id_colegio, id_materia, id_grado, id_tipo_libro, editorial, id_libro_eureka,
+	mercado_asegurar_columna_otra($bdd);
+	$id_otra = mercado_id_editorial_otra($bdd);
+
+	$sql = "INSERT INTO mercado_editorial(id_periodo, id_colegio, id_materia, id_grado, id_tipo_libro, editorial, editorial_otra, id_libro_eureka,
 	                                      libro, precio, tasa_compra, descuento, tipo_acuerdo, vigencia, id_usuario, created_at)
-	        VALUES(?, ?, ?, ?, ?, ?, 0, ?, 0, 0, 0, 0, ?, ?, NOW())";
+	        VALUES(?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, 0, 0, ?, ?, NOW())";
 	$query = $bdd->prepare($sql);
 
 	$guardados = 0;
@@ -28,11 +31,13 @@
 		$editorial = (int)($_POST['editorial'][$i] ?? 0);
 		$materia   = (int)($_POST['materia'][$i] ?? 0);
 		$grado     = (int)($_POST['grado'][$i] ?? 0);
-		if ($libro === '' || !$editorial || !$materia || !$grado) {
+		// Con la editorial "OTRA" es obligatorio escribir cuál es.
+		$editorial_otra = ($id_otra && $editorial === $id_otra) ? mb_substr(trim($_POST['editorial_otra'][$i] ?? ''), 0, 100) : '';
+		if ($libro === '' || !$editorial || !$materia || !$grado || ($id_otra && $editorial === $id_otra && $editorial_otra === '')) {
 			continue;
 		}
 		$query->execute([
-			$periodo['id'], $colegio['id'], $materia, $grado, (int)($_POST['tipo_libro'][$i] ?? 0), $editorial,
+			$periodo['id'], $colegio['id'], $materia, $grado, (int)($_POST['tipo_libro'][$i] ?? 0), $editorial, $editorial_otra,
 			mb_substr($libro, 0, 200), mb_substr(trim($_POST['vigencia'][$i] ?? ''), 0, 50), $_SESSION['id'],
 		]);
 		$guardados++;

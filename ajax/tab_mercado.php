@@ -16,6 +16,7 @@
   $abierto      = mercado_periodo_abierto($periodo_m);
   $filas_m      = mercado_filas($bdd, $colegio_m['id'], $periodo_m);
 
+  $id_editorial_otra = mercado_id_editorial_otra($bdd);
   $editoriales_m = $bdd->query("SELECT id, editorial FROM editoriales WHERE act=1 ORDER BY editorial")->fetchAll(PDO::FETCH_ASSOC);
   $materias_m    = $bdd->query("SELECT id, materia FROM materias ORDER BY materia")->fetchAll(PDO::FETCH_ASSOC);
   $grados_m      = $bdd->query("SELECT id, grado FROM grados WHERE id NOT IN (15,16) ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
@@ -250,6 +251,10 @@
                     <label>Editorial <span class="lb-req">*</span></label>
                     <select name="editorial[]" class="form-control mer-editorial" required><?= $opciones($editoriales_m, 'editorial') ?></select>
                   </div>
+                  <div class="form-group mer-otra-wrap d-none">
+                    <label>¿Cuál editorial? <span class="lb-req">*</span></label>
+                    <input type="text" name="editorial_otra[]" class="form-control mer-editorial-otra" maxlength="100" placeholder="Escribe el nombre de la editorial">
+                  </div>
                 </div>
                 <div class="col-lg-3 col-6 mb-3">
                   <div class="form-group">
@@ -362,6 +367,15 @@
     iniciarEditorial($item);
     renumerar();
     $modal.find('.modal-body').animate({ scrollTop: $modal.find('.modal-body')[0].scrollHeight }, 200);
+  });
+  // ── Editorial "OTRA": mostrar el campo para escribir cuál ──────────────
+  var idEditorialOtra = '<?= (int)$id_editorial_otra ?>';
+  $('#mer-nuevos').on('change', 'select.mer-editorial', function () {
+    var esOtra = idEditorialOtra !== '0' && $(this).val() === idEditorialOtra;
+    var $wrapOtra = $(this).closest('.col-lg-3').find('.mer-otra-wrap');
+    $wrapOtra.toggleClass('d-none', !esOtra);
+    $wrapOtra.find('input').prop('required', esOtra);
+    if (esOtra) $wrapOtra.find('input').trigger('focus'); else $wrapOtra.find('input').val('');
   });
   $('#mer-nuevos').on('click', '.mer-btn-quitar', function () {
     $(this).closest('.mer-nuevo-item').remove();
