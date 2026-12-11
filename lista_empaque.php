@@ -262,7 +262,8 @@ setInterval(function () { $.get('php/sesion_ping.php'); }, 5 * 60 * 1000);
       url: 'php/lista_empaque_buscar_cliente.php', dataType: 'json', delay: 250,
       data: function (p) { return { q: p.term || '' }; },
       processResults: function (d) {
-        return { results: (d || []).map(function (c) { return { id: c.id, text: c.cliente + (c.documento ? ' — ' + c.documento : '') }; }) };
+        // Los que solo están en World Office (id "wo:<id_wo>") se registran en el CRM al elegirlos.
+        return { results: (d || []).map(function (c) { return { id: String(c.id), text: c.cliente + (c.documento ? ' — ' + c.documento : '') + (c.wo ? ' (World Office, nuevo en el CRM)' : '') }; }) };
       }
     },
     language: idiomaSelect2
@@ -280,6 +281,33 @@ setInterval(function () { $.get('php/sesion_ping.php'); }, 5 * 60 * 1000);
   // Al agregar o quitar un cliente se vuelven a traer los documentos de todos los elegidos; lo que ya
   // estaba marcado se conserva si sigue en la lista.
   $('#le-cliente-filtro').on('change', function () {
+    var $sel = $(this);
+    var deWo = ($sel.val() || []).filter(function (v) { return String(v).indexOf('wo:') === 0; });
+    if (deWo.length) {
+      // Cliente que solo existía en World Office: se registra en el CRM y se cambia por su id del CRM.
+      var v = deWo[0];
+      cargando('Registrando el cliente de World Office en el CRM…');
+      $.post('php/lista_empaque_registrar_cliente.php', { id_wo: v.slice(3) }, null, 'json').done(function (r) {
+        cargando('');
+        var vals = ($sel.val() || []).filter(function (x) { return x !== v; });
+        $sel.find('option[value="' + v + '"]').remove();
+        if (r.ok) {
+          if (!$sel.find('option[value="' + r.id + '"]').length) {
+            $sel.append(new Option(r.cliente + (r.documento ? ' — ' + r.documento : ''), String(r.id), true, true));
+          }
+          if (vals.indexOf(String(r.id)) < 0) vals.push(String(r.id));
+        }
+        $sel.val(vals).trigger('change'); // reiniciar() oculta el error: se muestra después
+        if (!r.ok) $('#le-error-pedido').text(r.error || 'No se pudo registrar el cliente.').removeClass('le-hidden');
+      }).fail(function () {
+        cargando('');
+        var vals = ($sel.val() || []).filter(function (x) { return x !== v; });
+        $sel.find('option[value="' + v + '"]').remove();
+        $sel.val(vals).trigger('change');
+        $('#le-error-pedido').text('No se pudo registrar el cliente (error de red).').removeClass('le-hidden');
+      });
+      return;
+    }
     reiniciar();
     idsClientes = ($(this).val() || []).map(String);
     actualizarBotonBorrador();

@@ -286,12 +286,90 @@ function le_buscar_clientes(PDO $bdd, $q) {
     $where = "cl.id_wo > 0";
     $params = [];
     if ($q !== '') {
-        $where .= " AND (cl.cliente LIKE ? OR cl.documento LIKE ?)";
-        $params = ['%' . $q . '%', '%' . $q . '%'];
+        // Palabra por palabra: los nombres traídos de WO pueden tener espacios dobles ("GALVIS -  27 MUESTRAS").
+        $palabras = array_values(array_filter(preg_split('/[\s\-]+/u', $q), 'strlen'));
+        $porNombre = $palabras ? implode(' AND ', array_fill(0, count($palabras), 'cl.cliente LIKE ?')) : 'cl.cliente LIKE ?';
+        $where .= " AND (($porNombre) OR cl.documento LIKE ?)";
+        foreach ($palabras ?: [$q] as $p) $params[] = '%' . $p . '%';
+        $params[] = '%' . $q . '%';
     }
     $stmt = $bdd->prepare("SELECT cl.id, cl.cliente, cl.documento FROM clientes cl WHERE $where ORDER BY cl.cliente LIMIT 30");
     $stmt->execute($params);
-    return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    $out = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+    // También en vivo en World Office (2026-12-11): terceros que nunca se pasaron al CRM (p. ej. los
+    // de id menor al corte de clientes_op.php, como "FREDY ANTONIO GALVIS - 27 MUESTRAS", id WO
+    // 11422) no salían. Van con id "wo:<id_wo>"; al elegirlos se registran en `clientes`
+    // (le_registrar_cliente_wo). Los que ya están en el CRM con ese id_wo no se repiten.
+    if (mb_strlen($q) >= 3) {
+        $wo = le_buscar_terceros_wo($q);
+        if ($wo) {
+            $ids = implode(',', array_map(function ($t) { return (int)$t['id_wo']; }, $wo));
+            $enCrm = array_flip($bdd->query("SELECT id_wo FROM clientes WHERE id_wo IN ($ids)")->fetchAll(PDO::FETCH_COLUMN));
+            foreach ($wo as $t) {
+                if (isset($enCrm[$t['id_wo']])) continue;
+                $out[] = ['id' => 'wo:' . $t['id_wo'], 'cliente' => $t['nombre'], 'documento' => $t['identificacion'], 'wo' => true];
+            }
+        }
+    }
+    return $out;
+}
+
+/** Nombre en mayúsculas, sin espacios repetidos ni espacios alrededor de "-" (WO los guarda así: "GALVIS -  27 MUESTRAS"). */
+function le_norm_busqueda($s) {
+    $s = mb_strtoupper(trim((string)$s), 'UTF-8');
+    $s = preg_replace('/\s+/u', ' ', $s);
+    return preg_replace('/\s*-\s*/u', '-', $s);
+}
+
+/**
+ * Terceros de World Office que coinciden con el texto: por identificación si es numérico; si no, WO
+ * filtra por la palabra más larga ("contiene") y aquí se exige que el nombre normalizado tenga
+ * todas las palabras, así los espacios dobles de WO no impiden encontrarlo. [] si WO no responde.
+ */
+function le_buscar_terceros_wo($q) {
+    require_once(__DIR__ . '/api_wo_terceros.php');
+    $q = trim((string)$q);
+    if (ctype_digit($q)) {
+        $filtro = crear_filtro_api('identificacion', $q, 0, 1);
+        $palabras = [];
+    } else {
+        $palabras = array_values(array_filter(explode(' ', str_replace('-', ' ', le_norm_busqueda($q))), 'strlen'));
+        if (!$palabras) return [];
+        $larga = $palabras[0];
+        foreach ($palabras as $p) if (mb_strlen($p) > mb_strlen($larga)) $larga = $p;
+        $filtro = crear_filtro_api('nombreCompleto', $larga, 0, 1);
+    }
+    $r = listar_terceros([$filtro], 0, 50, 'DESC');
+    if (!in_array($r['status'] ?? '', ['OK', 'ACCEPTED'], true)) return [];
+    $out = [];
+    foreach ($r['data']['content'] ?? [] as $f) {
+        $nombre = trim(preg_replace('/\s+/u', ' ', (string)($f['nombreCompleto'] ?? '')));
+        $norm = str_replace('-', ' ', le_norm_busqueda($nombre));
+        foreach ($palabras as $p) if (mb_strpos($norm, $p) === false) continue 2;
+        $out[] = ['id_wo' => (int)($f['id'] ?? 0), 'nombre' => $nombre, 'identificacion' => trim((string)($f['identificacion'] ?? ''))];
+        if (count($out) >= 15) break;
+    }
+    return $out;
+}
+
+/**
+ * Registra en `clientes` un tercero elegido en el buscador desde World Office (o devuelve el que ya
+ * exista con ese id_wo o documento). Mismo criterio que backorders (bsa_tercero_confirmado):
+ * los datos se vuelven a consultar en WO, no se confía en lo que mande el navegador.
+ */
+function le_registrar_cliente_wo(PDO $bdd, $idWo) {
+    require_once(__DIR__ . '/backorders_sa_datos.php');
+    $t = bsa_tercero_confirmado($bdd, $idWo);
+    if (!$t) return ['ok' => false, 'error' => 'No se encontró el tercero en World Office.'];
+    $stmt = $bdd->prepare("SELECT id, cliente, documento, id_wo FROM clientes WHERE id = ?");
+    $stmt->execute([$t['id_cliente']]);
+    $c = $stmt->fetch(PDO::FETCH_ASSOC);
+    if ((int)$c['id_wo'] <= 0) {
+        // Encontrado por documento pero sin id de WO: se le completa, que es por donde se buscan sus documentos.
+        $bdd->prepare("UPDATE clientes SET id_wo = ?, updated_at = NOW() WHERE id = ?")->execute([(int)$idWo, $c['id']]);
+    }
+    return ['ok' => true, 'id' => (int)$c['id'], 'cliente' => $c['cliente'], 'documento' => $c['documento']];
 }
 
 /**
