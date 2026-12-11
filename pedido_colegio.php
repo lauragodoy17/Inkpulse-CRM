@@ -52,7 +52,7 @@ if (intval($pedido['tipo'] ?? 0) != 3) {
   $sub_zona_nombre = $sz['sub_zona'] ?? '—';
 }
 
-if (intval($pedido['tipo'] ?? 0) == 3) {
+if (intval($pedido['tipo'] ?? 0) == 3 || intval($pedido['tipo'] ?? 0) == 3 || intval($pedido['tipo'] ?? 0) == 10) {
   $parts     = explode("/", $pedido['zona'] ?? '');
   $d_empresa = htmlspecialchars(trim($parts[0] ?? ''));
   $d_zona    = htmlspecialchars(trim($parts[1] ?? ''));
@@ -62,6 +62,11 @@ if (intval($pedido['tipo'] ?? 0) == 3) {
   $d_zona    = htmlspecialchars($sub_zona_nombre);
   $d_resp    = htmlspecialchars($pedido['responsable'] ?? '—');
 }
+
+// Cliente
+$stmt4 = $bdd->prepare("SELECT CONCAT(year,'-',conse) as n_adop FROM presupuestos WHERE id_colegio = ? AND id_periodo= ? AND definido=1");
+$stmt4->execute([$pedido['id_colegio'], $pedido['id_periodo']]);
+$n_adop = $stmt4->fetch();
 
 // Libros. Desde 2026-11-10 un libro puede venir de un paquete (libros_pedidos.id_paquete) y, con adopción "Ambos",
 // también como suelto en el mismo pedido: se agrupa por renglón de libros_pedidos (antes por libro) para no juntarlos.
@@ -267,7 +272,9 @@ $ph_cant_aprob = $col_cant_aprob ? '' : ' d-print-none';
 
     /* Print */
     @page { size: portrait; margin: 10mm; }
+    .mc-solo-impresion { display:none !important; }
     @media print {
+      .mc-solo-impresion { display:flex !important; }
       .mc-actions, .breadcrumb, .d-print-none, .left-side-bar, .header { display:none !important; }
       a[href]:after { content:none !important; }
       body { zoom: 0.68; }
@@ -450,10 +457,10 @@ $ph_cant_aprob = $col_cant_aprob ? '' : ' d-print-none';
     .pc-grupo-in, .pc-grupo-ico, .pc-paq-tag, .pc-suelto-tag, #pc-table tbody tr.pc-fila-paq td:first-child, #pc-table tbody tr.pc-fila-suelto td:first-child { -webkit-print-color-adjust:exact; print-color-adjust:exact; }
     #pc-table tbody tr.pc-grupo { page-break-after:avoid; }
   }
-  .pc-paq-tag { display:inline-flex; align-items:center; gap:4px; margin-top:3px; font-size:.7rem; font-weight:600; color:#4338ca; background:#eef2ff; border-radius:6px; padding:1px 7px; }
-    /* Precio venta padre editable (venta directa, pedido Pendiente o Aprobado) */
   .pc-badge-vd { display:inline-flex; align-items:center; gap:5px; margin-left:10px; vertical-align:middle; font-size:.78rem; font-weight:700;
                  color:#9a3412; background:#ffedd5; border:1px solid #fdba74; border-radius:999px; padding:3px 11px; letter-spacing:.02em; }
+  .pc-paq-tag { display:inline-flex; align-items:center; gap:4px; margin-top:3px; font-size:.7rem; font-weight:600; color:#4338ca; background:#eef2ff; border-radius:6px; padding:1px 7px; }
+    /* Precio venta padre editable (venta directa, pedido Pendiente o Aprobado) */
     .pp-wrap { display:inline-flex; align-items:center; border:1.5px solid #d1d5db; border-radius:8px; background:#fff; padding:0 8px; min-width:110px; transition:border-color .15s, box-shadow .15s; }
     .pp-wrap:focus-within { border-color:#2563eb; box-shadow:0 0 0 3px rgba(37,99,235,.15); }
     .pp-wrap.pp-guardando { border-color:#94a3b8; }
@@ -481,13 +488,13 @@ $ph_cant_aprob = $col_cant_aprob ? '' : ' d-print-none';
               <h4>
                 <i class="bi <?= $ac['icon'] ?>" style="color:<?= $ac['accent'] ?>;margin-right:6px"></i>
                 Pedido <?= $ac['label'] ?>
-              </h4>
-            </div>
                 <?php if ($es_vd): // Canal "Venta directa - Eureka" en la adopción (o pedido marcado para Andrea): se avisa en el encabezado (2026-12-01). ?>
                 <span class="pc-badge-vd" title="La adopción de este colegio tiene el canal de venta &quot;Venta directa - Eureka&quot;">
                   <i class="bi bi-shop"></i> Venta directa
                 </span>
                 <?php endif; ?>
+              </h4>
+            </div>
             <nav aria-label="breadcrumb">
               <ol class="breadcrumb">
                 <li class="breadcrumb-item"><a href="lista_pedidos.php?tp=<?= $tp ?>">Pedidos</a></li>
@@ -544,6 +551,13 @@ $ph_cant_aprob = $col_cant_aprob ? '' : ' d-print-none';
           </div>
         </div>
         <div class="mc-card">
+          <div class="mc-card-icon blue"><i class="bi bi-file-binary"></i></div>
+          <div>
+            <p class="mc-card-label"># Adopción</p>
+            <p class="mc-card-val"><?= $n_adop['n_adop'] ?></p>
+          </div>
+        </div>
+        <div class="mc-card">
           <div class="mc-card-icon green"><i class="bi bi-building"></i></div>
           <div>
             <p class="mc-card-label">Colegio</p>
@@ -560,10 +574,21 @@ $ph_cant_aprob = $col_cant_aprob ? '' : ' d-print-none';
         <div class="mc-card">
           <div class="mc-card-icon orange"><i class="bi bi-calendar3"></i></div>
           <div>
-            <p class="mc-card-label">Fecha</p>
+            <p class="mc-card-label">Fecha de creación del pedido</p>
             <p class="mc-card-val"><?= date('d/m/Y H:i', strtotime($pedido['fecha'] ?? 'now')) ?></p>
           </div>
         </div>
+        <?php if (intval($pedido['eid'] ?? 0) == 2): ?>
+        <!-- Pedido aprobado: la hoja impresa lleva la fecha de impresión (2026-11-25). Solo se ve al imprimir; la hora se
+             pone en el momento de imprimir (beforeprint) y es la misma que se guarda en pedidos.fecha_impre. -->
+        <div class="mc-card mc-solo-impresion">
+          <div class="mc-card-icon orange"><i class="bi bi-printer"></i></div>
+          <div>
+            <p class="mc-card-label">Fecha de impresión</p>
+            <p class="mc-card-val" id="fecha_impresion"></p>
+          </div>
+        </div>
+        <?php endif; ?>
         <div class="mc-card">
           <div class="mc-card-icon <?= $ac['badge'] === 'yellow' ? 'amber' : $ac['badge'] ?>"><i class="bi bi-flag-fill"></i></div>
           <div>
@@ -1016,7 +1041,11 @@ function syncColumnasVaciasImpresion() {
 
 window.addEventListener('beforeprint', function () {
   syncColumnasVaciasImpresion();
-  $.ajax({ url:'ajax/fecha_impre.php', type:'POST', data:'feid=<?= date("Y-m-d H:i:s") ?>/<?= $id_pedido ?>' });
+  // Fecha y hora de este momento: se guarda como fecha de impresión y, si el pedido está aprobado, sale en la hoja.
+  var dosD = function (n) { return (n < 10 ? '0' : '') + n; }, ahora = new Date();
+  var fechaImpre = ahora.getFullYear() + '-' + dosD(ahora.getMonth() + 1) + '-' + dosD(ahora.getDate()) + ' ' + dosD(ahora.getHours()) + ':' + dosD(ahora.getMinutes()) + ':' + dosD(ahora.getSeconds());
+  $('#fecha_impresion').text(dosD(ahora.getDate()) + '/' + dosD(ahora.getMonth() + 1) + '/' + ahora.getFullYear() + ' ' + dosD(ahora.getHours()) + ':' + dosD(ahora.getMinutes()));
+  $.ajax({ url:'ajax/fecha_impre.php', type:'POST', data:'feid=' + fechaImpre + '/<?= $id_pedido ?>' });
   document.querySelectorAll('textarea').forEach(function (ta) {
     ta._ph = ta.style.height;
     ta.style.setProperty('height', ta.scrollHeight + 'px', 'important');
