@@ -40,6 +40,11 @@ $stmtGrado = $bdd->prepare("SELECT id FROM grados WHERE id = ?");
 $stmtEditorial = $bdd->prepare("SELECT id FROM editoriales WHERE id = ?");
 $stmtIsbnExiste = $bdd->prepare("SELECT id FROM libros WHERE TRIM(isbn) = TRIM(?)");
 $stmtActualizar = $bdd->prepare("UPDATE libros SET precio = ?, id_materia = ?, presupuesto = ?, updated_at = NOW() WHERE id = ?");
+// Igual que "Actualizar precios CRM" (php/aplicar_excel_precios_crm.php): el precio nuevo
+// también se lleva a presupuestos (las adopciones) del período más reciente; los anteriores
+// son historial y no se tocan.
+$idUltimoPeriodo = $bdd->query("SELECT id FROM periodos ORDER BY id DESC LIMIT 1")->fetchColumn();
+$stmtActualizarPresupuesto = $bdd->prepare("UPDATE presupuestos SET precio = ? WHERE id_periodo = ? AND id_libro = ?");
 // libros.tipo: bodega de World Office a la que pertenece (mismo dominio que usa
 // php/clasificar_libros_bodega.php: 0 Ninguna, 1 General, 4 Muestras General,
 // 3 Ambas). Se elige a mano en la tabla de creación; si no se elige, queda en 0.
@@ -74,6 +79,9 @@ foreach ($filas as $f) {
     }
 
     $stmtActualizar->execute([$precio, $idMateria, $presupuesto, $idLibro]);
+    if ($idUltimoPeriodo) {
+        $stmtActualizarPresupuesto->execute([$precio, $idUltimoPeriodo, $idLibro]);
+    }
     $actualizados[] = ['fila' => $f['fila'] ?? null, 'idLibro' => $idLibro, 'isbn' => $f['isbn'] ?? null];
 }
 

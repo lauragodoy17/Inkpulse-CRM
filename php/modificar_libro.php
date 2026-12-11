@@ -66,7 +66,7 @@ if ($libro_actual["id_grado"] == 15 || $libro_actual["id_grado"] == 16) {
 
 } else {
 
-    $sql = "UPDATE libros SET isbn=:isbn, libro=:libro, id_materia=:materia, id_grado=:grado, precio=:precio, presupuesto=:presupuesto WHERE id=:id";
+    $sql = "UPDATE libros SET isbn=:isbn, libro=:libro, id_materia=:materia, id_grado=:grado, precio=:precio, presupuesto=:presupuesto, updated_at=NOW() WHERE id=:id";
     $req = $bdd->prepare($sql);
     $req->execute([
         ':isbn'        => $_POST["isbn"],
@@ -77,6 +77,16 @@ if ($libro_actual["id_grado"] == 15 || $libro_actual["id_grado"] == 16) {
         ':presupuesto' => $_POST["presupuesto"],
         ':id'          => $_POST["id_libro"],
     ]);
+
+    // Igual que "Actualizar precios CRM" (php/aplicar_excel_precios_crm.php): el precio también
+    // se lleva a presupuestos (las adopciones) del período más reciente; los anteriores son
+    // historial y no se tocan. Se aplica aunque el precio no haya cambiado, así volver a guardar
+    // el libro corrige una adopción que haya quedado con un precio anterior.
+    $idUltimoPeriodo = $bdd->query("SELECT id FROM periodos ORDER BY id DESC LIMIT 1")->fetchColumn();
+    if ($idUltimoPeriodo && is_numeric($_POST["precio"] ?? null)) {
+        $bdd->prepare("UPDATE presupuestos SET precio = ? WHERE id_periodo = ? AND id_libro = ?")
+            ->execute([$_POST["precio"], $idUltimoPeriodo, $_POST["id_libro"]]);
+    }
 }
 
 echo json_encode(['success' => true, 'message' => 'Libro actualizado correctamente.']);

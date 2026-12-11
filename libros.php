@@ -402,6 +402,11 @@ $etiquetas = $bdd->query("SELECT DISTINCT TRIM(etiqueta) AS etiqueta FROM libros
             <button type="submit" class="ln-btn" id="ln-btn-crm-previsualizar"><i class="bi bi-eye"></i> Previsualizar</button>
           </form>
 
+          <div style="margin:10px 0;">
+            <button type="button" class="ln-btn" id="ln-btn-crm-sincronizar"><i class="bi bi-arrow-repeat"></i> Actualizar precios de la adopción</button>
+            <small style="color:#64748b; margin-left:8px;">Copia el precio del catálogo a las adopciones del período más reciente que tengan un precio distinto.</small>
+          </div>
+
           <div class="ln-estado" id="ln-crm-estado"></div>
 
           <div id="ln-crm-resumen" class="ln-excel-resumen" style="display:none;">
@@ -1744,6 +1749,43 @@ $(document).ready(function () {
         btnPrevisualizar.innerHTML = textoOriginalBtn;
         mostrarError('Error: ' + err.message);
       });
+  });
+
+  // ── Actualizar precios de la adopción (período más reciente) con el precio del catálogo ──
+  var btnSincronizar = document.getElementById('ln-btn-crm-sincronizar');
+  function postSincronizar(accion) {
+    var datos = new FormData();
+    datos.append('accion', accion);
+    return fetch('php/sincronizar_precios_adopcion.php', { method: 'POST', body: datos })
+      .then(function (r) { return r.json(); });
+  }
+  btnSincronizar.addEventListener('click', function () {
+    btnSincronizar.disabled = true;
+    postSincronizar('contar')
+      .then(function (data) {
+        btnSincronizar.disabled = false;
+        if (!data.success) { mostrarError(data.message || 'No se pudo consultar'); return; }
+        if (!data.filas) {
+          if (window.inkToast) inkToast('Las adopciones del período ' + data.periodo + ' ya tienen el precio del catálogo.', 'ok');
+          return;
+        }
+        inkConfirm({
+          type: 'warning',
+          title: '¿Actualizar precios de la adopción del período ' + data.periodo + '?',
+          text: data.libros + ' libro(s) en ' + data.colegios + ' colegio(s) (' + data.filas + ' fila(s)) tienen en la adopción un precio distinto al del catálogo. Se les pondrá el precio del catálogo. Los períodos anteriores no se tocan.',
+          btnOk: 'Actualizar'
+        }, function () {
+          btnSincronizar.disabled = true;
+          postSincronizar('aplicar')
+            .then(function (res) {
+              btnSincronizar.disabled = false;
+              if (!res.success) { mostrarError(res.message || 'No se pudo actualizar'); return; }
+              if (window.inkToast) inkToast(res.filasActualizadas + ' fila(s) de adopción actualizadas en el período ' + res.periodo + '.', 'ok');
+            })
+            .catch(function (err) { btnSincronizar.disabled = false; mostrarError('Error de red: ' + err.message); });
+        });
+      })
+      .catch(function (err) { btnSincronizar.disabled = false; mostrarError('Error de red: ' + err.message); });
   });
 
   btnAplicar.addEventListener('click', function () {
