@@ -63,9 +63,10 @@ function wo_listar_documentos_ventas($tipo, array $filtros, $registros = 100) {
  * valor neto ya calculado (suma de los renglones, restando el descuento) —
  * mismo cálculo que valida contra los valores que el personal ya venía
  * escribiendo a mano (ver memoria del proyecto). Con $filtro (callable sobre el concepto) solo se
- * dejan los documentos cuyo concepto lo cumpla.
+ * dejan los documentos cuyo concepto lo cumpla. Con $sa_internos también se ofrecen los SA a nombre de Eureka
+ * (OP de traslado entre bodegas, sin pedido de venta: su SA es interno, 2026-12-14, OP 6882 → SA 27-26).
  */
-function wo_buscar_documentos_por_texto($texto, $tipos = null, ?callable $filtro = null) {
+function wo_buscar_documentos_por_texto($texto, $tipos = null, ?callable $filtro = null, $sa_internos = false) {
     if ($tipos === null) $tipos = array_keys(WO_TIPOS_DESPACHO);
     $texto = trim($texto);
     if ($texto === '') return ['ok' => false, 'error' => 'Texto de búsqueda vacío.', 'candidatos' => []];
@@ -105,7 +106,7 @@ function wo_buscar_documentos_por_texto($texto, $tipos = null, ?callable $filtro
             foreach ($resp['data']['content'] ?? [] as $row) {
                 if (!empty($row['senAnulado'])) continue; // no ofrecer documentos anulados
                 if ($filtro !== null && !$filtro($row['concepto'] ?? '')) continue;
-                if ($tipo === 'SA' && !wo_sa_es_despacho($row)) continue; // traslado interno o armado de paquetes
+                if ($tipo === 'SA' && !$sa_internos && !wo_sa_es_despacho($row)) continue; // traslado interno o armado de paquetes
 
                 $clave = $tipo . ':' . $row['id'];
                 if (isset($vistos[$clave])) continue;
@@ -148,11 +149,11 @@ function wo_buscar_documentos_por_texto($texto, $tipos = null, ?callable $filtro
  * El concepto se escribe a mano de varias formas ("OP 2026-6522", "OP2026-6519", "OP:2026-5698"), así
  * que se busca "<año>-<id>" y se confirma el número exacto (2026-652 no es 2026-6522).
  */
-function wo_buscar_documentos_por_op($anio, $op_id, $tipos = null) {
+function wo_buscar_documentos_por_op($anio, $op_id, $tipos = null, $sa_internos = false) {
     $anio = intval($anio);
     $op_id = intval($op_id);
     $patron = '/(?<!\d)' . $anio . '\s*-\s*' . $op_id . '(?!\d)/';
-    return wo_buscar_documentos_por_texto($anio . '-' . $op_id, $tipos, fn($concepto) => (bool)preg_match($patron, (string)$concepto));
+    return wo_buscar_documentos_por_texto($anio . '-' . $op_id, $tipos, fn($concepto) => (bool)preg_match($patron, (string)$concepto), $sa_internos);
 }
 
 /**

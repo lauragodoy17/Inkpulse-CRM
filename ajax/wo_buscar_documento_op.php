@@ -43,7 +43,13 @@ if ($modo === 'auto') {
                 fn($c) => in_array($vd, vd_ids_en_concepto($c['concepto'] ?? ''), true)));
         }
     } else {
-        $resultado = wo_buscar_documentos_por_op($op['año'], $op['id'], WO_TIPOS_OP_PENDIENTE);
+        // OP sin pedido de venta (traslado entre bodegas, ej. OP 6882): su SA queda a nombre de Eureka y es el
+        // documento correcto. En las OP de pedidos de venta esos SA son movimientos internos y no se ofrecen.
+        $st_venta = $bdd->prepare("SELECT (o.id_pedido > 0 OR EXISTS (SELECT 1 FROM op_pedidos_agrupados a WHERE a.op = o.id))
+                                   FROM ordenes_pedidos o WHERE o.id = ?");
+        $st_venta->execute([$op_id]);
+        $sa_internos = !(int)$st_venta->fetchColumn();
+        $resultado = wo_buscar_documentos_por_op($op['año'], $op['id'], WO_TIPOS_OP_PENDIENTE, $sa_internos);
     }
 } else {
     $texto = trim($_GET['texto'] ?? '');
