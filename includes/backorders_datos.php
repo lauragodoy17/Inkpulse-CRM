@@ -162,6 +162,15 @@ function backorders_asegurar_tablas($bdd) {
         isbn VARCHAR(60) PRIMARY KEY,
         fecha DATETIME NOT NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8");
+    // Enlaces viejos corregidos por ISBN (ver backorders_reparar_vinculos_wo_por_isbn()): id_wo que
+    // tenía el libro antes del cambio, y productos de World Office que no se pudieron corregir.
+    $bdd->exec("ALTER TABLE libros_wo_vinculos_auto ADD COLUMN IF NOT EXISTS id_wo_anterior INT NULL");
+    $bdd->exec("CREATE TABLE IF NOT EXISTS libros_wo_reparacion_descartada (
+        id_wo INT PRIMARY KEY,
+        isbn VARCHAR(60) NOT NULL,
+        motivo VARCHAR(30) NOT NULL,
+        fecha DATETIME NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8");
 
     backorders_migrar_generados_legado($bdd);
 }
@@ -235,6 +244,91 @@ function backorders_vincular_libros_wo($bdd, array $idsLibro) {
         }
     }
     return $vinculados;
+}
+
+/**
+ * Respaldo por ISBN para enlaces VIEJOS con World Office (pedido por la usuaria 2026-12-15): lo
+ * despachado se cruza por libros.id_wo, pero si en World Office se vuelve a crear el producto con
+ * otro id, el libro del CRM queda con el id anterior y lo remisionado no se le descuenta (caso real:
+ * "El castillo", libros.id=3023 con id_wo 1934, cuando la REM CEUR 7804 lo trae como inventario 4178).
+ *
+ * Busca los productos que aparecen en las REM/FV/devoluciones sincronizadas y que no están enlazados
+ * a ningún libro del CRM, y cambia el enlace del libro cuyo ISBN es el código del producto, solo si:
+ *   - ese ISBN es de UN SOLO libro del CRM (si está repetido no se adivina);
+ *   - el id_wo actual del libro nunca salió en un documento sincronizado (si salió, cambiarlo
+ *     dejaría sin contar ese despacho);
+ *   - World Office confirma que ese código es exactamente ese producto (uno solo con ese código).
+ * Lo que no pasa estas reglas se anota en libros_wo_reparacion_descartada y no se vuelve a revisar
+ * en 7 días. Cada cambio queda en libros_wo_vinculos_auto (origen 'isbn_renglon', con el id_wo
+ * anterior). Se ejecuta una vez por petición. Devuelve [id_libro => id_wo nuevo].
+ */
+function backorders_reparar_vinculos_wo_por_isbn($bdd) {
+    static $hecho = null;
+    if ($hecho !== null) return $hecho;
+    $hecho = [];
+    backorders_asegurar_tablas($bdd);
+
+    $huerfanos = $bdd->query("SELECT o.id_wo, o.isbn FROM (
+            SELECT DISTINCT id_libro AS id_wo, TRIM(isbn) AS isbn FROM backorder_wo_renglones
+             WHERE id_libro > 0 AND TRIM(IFNULL(isbn, '')) <> ''
+            UNION
+            SELECT DISTINCT id_libro, TRIM(isbn) FROM backorder_wo_devol_renglones
+             WHERE id_libro > 0 AND TRIM(IFNULL(isbn, '')) <> ''
+        ) o
+        WHERE NOT EXISTS (SELECT 1 FROM libros x WHERE x.id_wo = o.id_wo)
+          AND NOT EXISTS (SELECT 1 FROM libros_wo_reparacion_descartada rd
+                          WHERE rd.id_wo = o.id_wo AND rd.fecha > NOW() - INTERVAL 7 DAY)")->fetchAll(PDO::FETCH_ASSOC);
+    if (!$huerfanos) return $hecho;
+
+    $descartar = $bdd->prepare("INSERT INTO libros_wo_reparacion_descartada (id_wo, isbn, motivo, fecha) VALUES (?, ?, ?, NOW())
+                                ON DUPLICATE KEY UPDATE isbn = VALUES(isbn), motivo = VALUES(motivo), fecha = NOW()");
+    $stLibros = $bdd->prepare("SELECT id, id_wo FROM libros WHERE TRIM(isbn) = ?");
+    $stUsado = $bdd->prepare("SELECT (EXISTS (SELECT 1 FROM backorder_wo_renglones WHERE id_libro = ?)
+                                   OR EXISTS (SELECT 1 FROM backorder_wo_devol_renglones WHERE id_libro = ?))");
+
+    $candidatos = []; // isbn => [id_wo nuevo, id_libro, id_wo anterior]
+    foreach ($huerfanos as $h) {
+        $idWo = (int)$h['id_wo'];
+        $isbn = $h['isbn'];
+        if (isset($candidatos[$isbn])) { // dos productos de World Office con el mismo código: no se adivina
+            $descartar->execute([$idWo, $isbn, 'varios_productos_wo']);
+            $descartar->execute([$candidatos[$isbn][0], $isbn, 'varios_productos_wo']);
+            $candidatos[$isbn] = null;
+            continue;
+        }
+        if (array_key_exists($isbn, $candidatos)) { $descartar->execute([$idWo, $isbn, 'varios_productos_wo']); continue; }
+        $stLibros->execute([$isbn]);
+        $libros = $stLibros->fetchAll(PDO::FETCH_ASSOC);
+        if (count($libros) !== 1) {
+            // Sin libro con ese ISBN (paquetes, brochures…) o ISBN repetido en el CRM.
+            $descartar->execute([$idWo, $isbn, count($libros) ? 'isbn_repetido_crm' : 'sin_libro_crm']);
+            continue;
+        }
+        $anterior = (int)$libros[0]['id_wo'];
+        if ($anterior > 0) {
+            $stUsado->execute([$anterior, $anterior]);
+            if ((int)$stUsado->fetchColumn()) { $descartar->execute([$idWo, $isbn, 'id_anterior_en_uso']); continue; }
+        }
+        $candidatos[$isbn] = [$idWo, (int)$libros[0]['id'], $anterior];
+    }
+    $candidatos = array_filter($candidatos);
+    if (!$candidatos) return $hecho;
+
+    require_once(__DIR__ . '/api_wo_inventario.php');
+    $enWo = buscar_ids_inventario_por_codigo_bulk(array_map('strval', array_keys($candidatos)));
+    $upd = $bdd->prepare("UPDATE libros SET id_wo = ? WHERE id = ? AND id_wo = ?");
+    $log = $bdd->prepare("INSERT INTO libros_wo_vinculos_auto (id_libro, isbn, id_wo, origen, fecha, id_wo_anterior) VALUES (?, ?, ?, 'isbn_renglon', NOW(), ?)");
+    foreach ($candidatos as $isbn => [$idWo, $idLibro, $anterior]) {
+        $confirmado = $enWo[(string)$isbn] ?? null;
+        if ($confirmado === null) continue; // falló la consulta: se reintenta en la próxima carga
+        if ($confirmado !== $idWo) { $descartar->execute([$idWo, $isbn, 'wo_no_confirma']); continue; }
+        $upd->execute([$idWo, $idLibro, $anterior]);
+        if ($upd->rowCount() > 0) {
+            $log->execute([$idLibro, $isbn, $idWo, $anterior ?: null]);
+            $hecho[$idLibro] = $idWo;
+        }
+    }
+    return $hecho;
 }
 
 /**
@@ -634,6 +728,15 @@ function calcular_lineas_backorder($bdd, $idPeriodo = null, $idUsuario = null, $
     $stmtLineas->execute();
     $lineas = $stmtLineas->fetchAll(PDO::FETCH_ASSOC);
     if (empty($lineas)) return ['lineas' => [], 'sinSincronizar' => [], 'docsAnulados' => [], 'despachoPedidosNuevos' => [], 'preMigracion' => [], 'opsAsociadasPorPedido' => []];
+
+    // Libros con un id_wo viejo (World Office volvió a crear el producto): se corrigen por ISBN.
+    $reparados = backorders_reparar_vinculos_wo_por_isbn($bdd);
+    if ($reparados) {
+        foreach ($lineas as &$l) {
+            if (isset($reparados[(int)$l['id_libro']])) $l['libro_id_wo'] = $reparados[(int)$l['id_libro']];
+        }
+        unset($l);
+    }
 
     // Libros sin id_wo: se intenta vincularlos por ISBN antes de cruzar documentos y existencias.
     $idsSinWo = [];
