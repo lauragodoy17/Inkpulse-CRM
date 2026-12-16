@@ -9,6 +9,8 @@
  *  - Solo se asigna cuando el pedido tiene una REM/FV CONFIRMADA en World Office (sincronizada, no
  *    anulada ni eliminada — ver calcular_lineas_backorder(), op['confirmado']) Y le queda algo
  *    pendiente por despachar. Un número escrito a mano en la OP que World Office no tiene no basta.
+ *    También se asigna (sin documento) al pedido que lleva más de BACKORDERS_DIAS_SIN_MOVIMIENTO
+ *    días de creado sin ningún documento en World Office (backorder por tiempo, 2026-12-16).
  *  - Una vez asignado no cambia nunca (ni si se completa, ni si se anulan documentos, ni al volver a
  *    consultar World Office) y nunca se reutiliza: los números solo crecen (MAX + 1).
  *  - Asignación segura ante procesos simultáneos: candado con nombre (GET_LOCK) + transacción, y
@@ -78,8 +80,9 @@ function backorders_asignar_consecutivos($bdd, array $lineas) {
     foreach ($lineas as $l) {
         if (!isset($periodosValidos[(int)($l['id_periodo'] ?? 0)])) continue;
         $idP = (int)$l['id_pedido'];
-        if (!isset($candidatos[$idP])) $candidatos[$idP] = ['id_periodo' => (int)$l['id_periodo'], 'pendiente' => 0.0, 'doc' => null];
+        if (!isset($candidatos[$idP])) $candidatos[$idP] = ['id_periodo' => (int)$l['id_periodo'], 'pendiente' => 0.0, 'doc' => null, 'por_tiempo' => false, 'fecha_pedido' => $l['fecha_pedido'] ?? null];
         $candidatos[$idP]['pendiente'] += (float)$l['pendiente'];
+        if (!empty($l['por_tiempo'])) $candidatos[$idP]['por_tiempo'] = true;
         foreach ($l['ops'] ?? [] as $op) {
             if (empty($op['confirmado'])) continue;
             // Preferir un documento del propio pedido sobre uno de sus pedidos nuevos.
@@ -88,7 +91,7 @@ function backorders_asignar_consecutivos($bdd, array $lineas) {
             if (!$actual || ($propio && (int)($actual['de_pedido'] ?? $idP) !== $idP)) $candidatos[$idP]['doc'] = $op;
         }
     }
-    $candidatos = array_filter($candidatos, fn($c) => $c['doc'] && $c['pendiente'] > 0);
+    $candidatos = array_filter($candidatos, fn($c) => ($c['doc'] || $c['por_tiempo']) && $c['pendiente'] > 0);
     if (!$candidatos) return [];
     $yaTienen = backorders_obtener_consecutivos($bdd, array_keys($candidatos));
     $candidatos = array_diff_key($candidatos, $yaTienen);
@@ -100,6 +103,13 @@ function backorders_asignar_consecutivos($bdd, array $lineas) {
         $docs[$r['tipo_documento'] . '|' . $r['numero']] = $r;
     }
     foreach ($candidatos as $idP => $c) {
+        if (!$c['doc']) { // backorder por tiempo: se ordena por el día en que se cumplió el plazo
+            $candidatos[$idP]['id_wo'] = null;
+            $candidatos[$idP]['fecha_doc'] = $c['fecha_pedido']
+                ? date('Y-m-d', strtotime($c['fecha_pedido'] . ' +' . BACKORDERS_DIAS_SIN_MOVIMIENTO . ' days'))
+                : '9999-12-31';
+            continue;
+        }
         $d = $docs[$c['doc']['tipo_wo'] . '|' . $c['doc']['n_doc']] ?? null;
         $candidatos[$idP]['id_wo'] = $d ? (int)$d['id_wo'] : null;
         $candidatos[$idP]['fecha_doc'] = $d['fecha'] ?? '9999-12-31';
@@ -130,7 +140,7 @@ function backorders_asignar_consecutivos($bdd, array $lineas) {
             $periodo = $nombresPeriodo[$idPer] ?? (string)$idPer;
             $consecutivo = backorders_formatear_consecutivo($periodo, $siguiente[$idPer]);
             if (!$stmtIns->execute([$idP, $idPer, $periodo, $siguiente[$idPer], $consecutivo,
-                $c['doc']['tipo_wo'], $c['doc']['n_doc'], $c['id_wo']])) {
+                $c['doc']['tipo_wo'] ?? null, $c['doc']['n_doc'] ?? null, $c['id_wo']])) {
                 continue; // no se insertó: no se consume el número
             }
             $asignados[$idP] = $consecutivo;

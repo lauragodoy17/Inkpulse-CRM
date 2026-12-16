@@ -78,6 +78,14 @@ const BACKORDERS_PERIODOS_PEDIDO = ['2026', '2026B', '2027'];
  */
 const BACKORDERS_PERIODOS_REPORTE = ['2026B', '2027'];
 
+/**
+ * Días desde la creación del pedido (pedidos.fecha) tras los cuales un pedido SIN ningún documento
+ * confirmado en World Office pasa a ser backorder de todo lo solicitado — pedido por la usuaria
+ * 2026-12-16: "si un pedido lleva 3 días luego de su creación sin ningún movimiento, genere un
+ * backorder". Antes de eso, un pedido sin documento no aparecía en el módulo.
+ */
+const BACKORDERS_DIAS_SIN_MOVIMIENTO = 3;
+
 function obtener_ids_periodos_backorders_pedido($bdd, array $periodos = BACKORDERS_PERIODOS_PEDIDO) {
     static $cache = [];
     $clave = implode('|', $periodos);
@@ -695,7 +703,7 @@ function calcular_lineas_backorder($bdd, $idPeriodo = null, $idUsuario = null, $
     }
 
     $sqlLineas = "SELECT lp.id_libro, lp.cantidad, l.libro, l.isbn, l.id_wo AS libro_id_wo,
-                         p.id AS id_pedido, p.codigo AS cod_pedido, p.estado AS estado_pedido, p.id_usuario, p.cliente AS id_cliente, p.id_periodo,
+                         p.id AS id_pedido, p.codigo AS cod_pedido, p.estado AS estado_pedido, p.fecha AS fecha_pedido, p.id_usuario, p.cliente AS id_cliente, p.id_periodo,
                          c.id AS id_colegio,
                          c.colegio, cl.cliente AS cliente_nombre,
                          owner.id AS id_responsable,
@@ -1029,6 +1037,17 @@ function calcular_lineas_backorder($bdd, $idPeriodo = null, $idUsuario = null, $
     $lineasResultado = [];
     $preMigracion = []; // pedidos excluidos por 2b, para informar aparte
     $pedidosPreMigYaListados = [];
+    // Pedidos sin ningún documento confirmado en World Office y con más de
+    // BACKORDERS_DIAS_SIN_MOVIMIENTO días de creados: backorder "por tiempo" de todo lo solicitado.
+    $limiteSinMovimiento = date('Y-m-d H:i:s', strtotime('-' . BACKORDERS_DIAS_SIN_MOVIMIENTO . ' days'));
+    $porTiempo = []; // id_pedido => bool
+    foreach ($lineas as $l) {
+        $idP = (int)$l['id_pedido'];
+        if (isset($porTiempo[$idP])) continue;
+        $conDoc = false;
+        foreach ($opsPorPedido[$idP] ?? [] as $op) if (!empty($op['confirmado'])) { $conDoc = true; break; }
+        $porTiempo[$idP] = !$conDoc && !empty($l['fecha_pedido']) && $l['fecha_pedido'] <= $limiteSinMovimiento;
+    }
 
     foreach ($lineas as $l) {
         $idPedido = (int)$l['id_pedido'];
@@ -1158,6 +1177,9 @@ function calcular_lineas_backorder($bdd, $idPeriodo = null, $idUsuario = null, $
             'excedente' => round(max(0.0, $dispTotal - $solicitada), 2),
             // Pedidos nuevos (no anulados) generados para atender el backorder de este pedido.
             'pedidos_generados' => array_values($familias['hijosActivos'][$idPedido] ?? []),
+            'fecha_pedido' => $l['fecha_pedido'],
+            // Backorder por tiempo: sin documento en World Office y más de BACKORDERS_DIAS_SIN_MOVIMIENTO días de creado.
+            'por_tiempo' => $porTiempo[$idPedido] ?? false,
         ];
     }
 
@@ -1192,11 +1214,14 @@ function calcular_lineas_backorder($bdd, $idPeriodo = null, $idUsuario = null, $
  * Solo las líneas de pedidos con algún documento (REM/FV) confirmado en World Office — en todo el
  * reporte de backorders (detalle de backorders, detalle del colegio y su buscador, cumplimiento por
  * cliente, backorders por colegio y backorder general de libros) un pedido sin documento asociado
- * no aparece ni suma (pedido por la usuaria 2026-10-20).
+ * no aparece ni suma (pedido por la usuaria 2026-10-20), salvo que ya lleve más de
+ * BACKORDERS_DIAS_SIN_MOVIMIENTO días de creado sin ningún movimiento (backorder por tiempo,
+ * 2026-12-16): ese entra con todo lo solicitado pendiente.
  */
 function backorders_lineas_con_documento(array $lineas) {
     $conDoc = [];
     foreach ($lineas as $l) {
+        if (!empty($l['por_tiempo'])) { $conDoc[$l['id_pedido']] = true; continue; }
         foreach ($l['ops'] as $op) if (!empty($op['confirmado'])) { $conDoc[$l['id_pedido']] = true; break; }
     }
     return array_values(array_filter($lineas, fn($l) => isset($conDoc[$l['id_pedido']])));
@@ -1233,6 +1258,10 @@ function obtener_datos_backorders($bdd, $idPeriodo = null, $idUsuario = null, $i
         foreach ($l['ops'] as $op) {
             $m['docs'][etiqueta_doc_backorder($op)] = true;
             if (!empty($op['confirmado'])) $m['confirmado'] = true;
+        }
+        if (!empty($l['por_tiempo'])) {
+            $m['confirmado'] = true;
+            $m['docs']['Sin documento (+' . BACKORDERS_DIAS_SIN_MOVIMIENTO . ' días)'] = true;
         }
         foreach ($l['op_ids'] as $id) $m['ops'][$id] = $id;
         foreach ($l['pedidos_generados'] as $id) $m['generados'][$id] = $id;
