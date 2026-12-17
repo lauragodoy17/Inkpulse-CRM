@@ -1163,9 +1163,8 @@ if (isset($t_alumnos_g3)) {
 // Precio del paquete en "PRECIO VENTA PADRE" (columna K) de cada fila TOTAL GRADO cuyo curso tenga
 // paquete configurado (pedido por la usuaria 2026-12-17). Un curso puede tener 2 paquetes: con uno
 // va el precio como número; con dos, ambos precios como texto.
-// Colegio mixto (Tipo de adopción "Ambos"): para no mezclar paquete y libros sueltos, TOTAL GRADO
-// lleva la suma del precio venta padre de todos los libros del curso y debajo va una fila
-// TOTAL PAQUETE por cada paquete del curso, con su precio.
+// Colegio mixto (Tipo de adopción "Ambos"): TOTAL GRADO no lleva precio venta padre (no se suman los
+// precios de los libros sueltos) y debajo va una fila TOTAL PAQUETE por cada paquete del curso, con su precio.
 require_once(__DIR__ . "/../includes/paquetes_colegio.php");
 crear_tablas_paquetes($bdd);
 $req_paq_grado = $bdd->prepare("SELECT id_grado, numero, precio_final FROM paquetes_colegio WHERE id_colegio=? AND id_periodo=? ORDER BY id_grado ASC, numero ASC");
@@ -1177,14 +1176,6 @@ $id_grado_total = ['Pre jardín' => 1, 'Jardín' => 2, 'Transición' => 3, '1 (P
 	'4 (Cuarto)' => 7, '5 (Quinto)' => 8, '6 (Sexto)' => 9, '7 (Séptimo)' => 10, '8 (Octavo)' => 11, '9 (Noveno)' => 12,
 	'10 (Décimo)' => 13, '11 (Once)' => 14];
 $adop_mixta = tipo_adop_guardado($bdd, $_GET["cole"], $_GET["periodo"]) === 3;
-// Suma de precio venta padre por curso (mismo curso que usan los totales: el del área objetiva si lo tiene).
-$sueltos_grado = [];
-if ($adop_mixta) {
-	foreach ($adopciones as $ad) {
-		$id_g = ($ao_map_adop[$ad["cod_area"]] ?? 0) ?: (int)$ad["id_grado"];
-		$sueltos_grado[$id_g] = ($sueltos_grado[$id_g] ?? 0) + (float)$ad["precio_venta_final"];
-	}
-}
 if ($precios_paq_grado) {
 	$fin_tg = $conta;
 	for ($fila_tg = 12; $fila_tg <= $fin_tg; $fila_tg++) {
@@ -1200,7 +1191,6 @@ if ($precios_paq_grado) {
 			continue;
 		}
 		// Las filas se agregan al final; el ordenamiento de abajo las deja debajo del TOTAL GRADO de su curso.
-		$objSpreadsheet->getActiveSheet()->SetCellValue("K$fila_tg", $sueltos_grado[$id_grado_tg] ?? 0);
 		$varios_paq = count($precios_tg) > 1;
 		foreach ($precios_tg as $i => $precio_paq) {
 			$conta++;
