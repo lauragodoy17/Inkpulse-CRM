@@ -834,7 +834,8 @@ $objSpreadsheet->getActiveSheet()->getStyle('K'.$conta)->applyFromArray($estilo_
 
 
 
-$cumplimiento=round($t_venta_real / $t_venta_estimada,2);
+// Sin alumnos cargados en el periodo la venta estimada es 0: no dividir (antes daba error 500).
+$cumplimiento = $t_venta_estimada > 0 ? round($t_venta_real / $t_venta_estimada, 2) : 0;
 
 
 //totales por grado
@@ -1159,6 +1160,57 @@ if (isset($t_alumnos_g3)) {
 }
 
 
+// Precio del paquete en "PRECIO VENTA PADRE" (columna K) de cada fila TOTAL GRADO cuyo curso tenga
+// paquete configurado (pedido por la usuaria 2026-12-17). Un curso puede tener 2 paquetes: con uno
+// va el precio como número; con dos, ambos precios como texto.
+// Colegio mixto (Tipo de adopción "Ambos"): para no mezclar paquete y libros sueltos, TOTAL GRADO
+// lleva la suma del precio venta padre de todos los libros del curso y debajo va una fila
+// TOTAL PAQUETE por cada paquete del curso, con su precio.
+require_once(__DIR__ . "/../includes/paquetes_colegio.php");
+crear_tablas_paquetes($bdd);
+$req_paq_grado = $bdd->prepare("SELECT id_grado, numero, precio_final FROM paquetes_colegio WHERE id_colegio=? AND id_periodo=? ORDER BY id_grado ASC, numero ASC");
+$req_paq_grado->execute([$_GET["cole"], $_GET["periodo"]]);
+$precios_paq_grado = []; // id_grado => [precios]
+foreach ($req_paq_grado->fetchAll(PDO::FETCH_ASSOC) as $pq) $precios_paq_grado[(int)$pq['id_grado']][] = (float)$pq['precio_final'];
+// Mismas etiquetas de curso que escriben arriba las filas TOTAL GRADO ($t_..._gN => id_grado N).
+$id_grado_total = ['Pre jardín' => 1, 'Jardín' => 2, 'Transición' => 3, '1 (Primero)' => 4, '2 (Segundo)' => 5, '3 (Tercero)' => 6,
+	'4 (Cuarto)' => 7, '5 (Quinto)' => 8, '6 (Sexto)' => 9, '7 (Séptimo)' => 10, '8 (Octavo)' => 11, '9 (Noveno)' => 12,
+	'10 (Décimo)' => 13, '11 (Once)' => 14];
+$adop_mixta = tipo_adop_guardado($bdd, $_GET["cole"], $_GET["periodo"]) === 3;
+// Suma de precio venta padre por curso (mismo curso que usan los totales: el del área objetiva si lo tiene).
+$sueltos_grado = [];
+if ($adop_mixta) {
+	foreach ($adopciones as $ad) {
+		$id_g = ($ao_map_adop[$ad["cod_area"]] ?? 0) ?: (int)$ad["id_grado"];
+		$sueltos_grado[$id_g] = ($sueltos_grado[$id_g] ?? 0) + (float)$ad["precio_venta_final"];
+	}
+}
+if ($precios_paq_grado) {
+	$fin_tg = $conta;
+	for ($fila_tg = 12; $fila_tg <= $fin_tg; $fila_tg++) {
+		if ($objSpreadsheet->getActiveSheet()->getCell("A$fila_tg")->getValue() !== 'TOTAL GRADO') continue;
+		$etiqueta_tg = (string)$objSpreadsheet->getActiveSheet()->getCell("B$fila_tg")->getValue();
+		$id_grado_tg = $id_grado_total[$etiqueta_tg] ?? 0;
+		$precios_tg = $precios_paq_grado[$id_grado_tg] ?? null;
+		if (!$precios_tg) continue;
+		if (!$adop_mixta) {
+			$objSpreadsheet->getActiveSheet()->SetCellValue("K$fila_tg", count($precios_tg) === 1
+				? $precios_tg[0]
+				: implode(' / ', array_map(fn($p) => '$' . number_format($p, 0, ',', '.'), $precios_tg)));
+			continue;
+		}
+		// Las filas se agregan al final; el ordenamiento de abajo las deja debajo del TOTAL GRADO de su curso.
+		$objSpreadsheet->getActiveSheet()->SetCellValue("K$fila_tg", $sueltos_grado[$id_grado_tg] ?? 0);
+		$varios_paq = count($precios_tg) > 1;
+		foreach ($precios_tg as $i => $precio_paq) {
+			$conta++;
+			$objSpreadsheet->getActiveSheet()->SetCellValue("A$conta", $varios_paq ? 'TOTAL PAQUETE ' . ($i + 1) : 'TOTAL PAQUETE');
+			$objSpreadsheet->getActiveSheet()->SetCellValue("B$conta", $etiqueta_tg);
+			$objSpreadsheet->getActiveSheet()->SetCellValue("K$conta", $precio_paq);
+		}
+	}
+}
+
 $objSpreadsheet->getActiveSheet()->getStyle("F13:F".$conta."")
     ->getNumberFormat()
     ->setFormatCode(
@@ -1224,14 +1276,20 @@ for ($row = 12; $row <= $highestRow; $row++) {
 }
 
 // Ordenar por grado (columna B) y, dentro del grado, alfabético por título (columna A) (2026-11-20).
-// La fila "TOTAL GRADO" queda al final de su grado.
+// La fila "TOTAL GRADO" queda al final de su grado y, en colegios mixtos, debajo de ella TOTAL PAQUETE.
 require_once(__DIR__ . "/../includes/orden_texto.php");
 usort($dataArray, function ($a, $b) {
     $g = strnatcmp((string) ($a['B'] ?? ''), (string) ($b['B'] ?? ''));
     if ($g !== 0) return $g;
     $ta = (string) ($a['A'] ?? ''); $tb = (string) ($b['A'] ?? '');
-    $totA = $ta === 'TOTAL GRADO'; $totB = $tb === 'TOTAL GRADO';
-    if ($totA !== $totB) return $totA ? 1 : -1;
+    $rango = function ($t) {
+        if ($t === 'TOTAL GRADO') return 1;
+        if (strpos($t, 'TOTAL PAQUETE') === 0) return 2;
+        return 0;
+    };
+    $ra = $rango($ta); $rb = $rango($tb);
+    if ($ra !== $rb) return $ra <=> $rb;
+    if ($ra > 0) return strcmp($ta, $tb); // TOTAL PAQUETE 1 antes que TOTAL PAQUETE 2
     return orden_texto_cmp($ta, $tb); // sin distinguir tildes
 });
 
