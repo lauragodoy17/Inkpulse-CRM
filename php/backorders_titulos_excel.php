@@ -3,7 +3,9 @@
  * /php/backorders_titulos_excel.php
  * Exporta la sección "Backorder general de libros" de reporte_backorders.php:
  * una fila por título con su ISBN, existencias y totales (Solicitado/Despachado/Pendiente/%
- * Cumplimiento), seguida de una fila indentada por cada usuario que lo pidió.
+ * Cumplimiento), seguida de una fila indentada por cada usuario que lo pidió y, debajo de cada
+ * usuario, una fila por colegio con sus pedidos. ?id_usuario= deja solo ese usuario (los totales del
+ * título pasan a ser los suyos), igual que el desplegable de la vista web.
  * Mismo orden de prioridad que la vista web: menor % de cumplimiento primero.
  */
 require_once("aut.php");
@@ -47,8 +49,23 @@ $idPeriodo = isset($_GET['id_periodo']) && $_GET['id_periodo'] !== ''
     ? (int)$_GET['id_periodo']
     : obtener_periodos_backorders($bdd)['periodoActivo'];
 
+$idUsuarioFiltro = isset($_GET['id_usuario']) && $_GET['id_usuario'] !== '' ? (string)$_GET['id_usuario'] : '';
+
 $datos = obtener_datos_backorders_por_titulo($bdd, $idPeriodo);
 $titulos = $datos['titulos'];
+$nombreUsuarioFiltro = '';
+if ($idUsuarioFiltro !== '') {
+    $filtrados = [];
+    foreach ($titulos as $t) {
+        $usuarios = array_values(array_filter($t['usuarios'], fn($u) => (string)$u['id_usuario'] === $idUsuarioFiltro));
+        if (!$usuarios) continue;
+        $nombreUsuarioFiltro = $usuarios[0]['usuario'];
+        foreach (['solicitada', 'remisionada', 'pendiente', 'cumplimiento'] as $k) $t[$k] = $usuarios[0][$k];
+        $t['usuarios'] = $usuarios;
+        $filtrados[] = $t;
+    }
+    $titulos = $filtrados;
+}
 
 $objSpreadsheet = new Spreadsheet();
 $objSpreadsheet->getProperties()->setCreator("Ing. Alejandro Rangel");
@@ -73,11 +90,12 @@ if ($idPeriodo) {
 
 // Encabezado: logo (mismo que el resto de reportes del CRM), título, filtro aplicado y fecha —
 // formato estándar de includes/excel_formato.php, la tabla de datos arranca en la fila 6.
-excel_encabezado($hoja, $bdd, 'BACKORDER POR TÍTULO — PRIORIDAD', 'Periodo: ' . $periodoLabelExcel, 'G');
+excel_encabezado($hoja, $bdd, 'BACKORDER POR TÍTULO — PRIORIDAD', 'Periodo: ' . $periodoLabelExcel . ($idUsuarioFiltro !== '' ? ' — Usuario: ' . ($nombreUsuarioFiltro ?: $idUsuarioFiltro) : ''), 'G');
 
 $estiloEncabezado = ['font' => ['bold' => true], 'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => '00FF84']]];
 $estiloTitulo = ['font' => ['bold' => true], 'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'F1F5F9']]];
 $estiloUsuario = ['font' => ['color' => ['rgb' => '475569']]];
+$estiloColegio = ['font' => ['color' => ['rgb' => '64748B'], 'italic' => true]];
 
 // Mismos umbrales de color que las etiquetas de la vista web (rojo/amarillo/verde), para que la
 // prioridad se note a simple vista sin tener que leer el número.
@@ -89,7 +107,7 @@ function estilo_cumplimiento($pct) {
 
 $filaInicioTabla = EXCEL_FILA_ENCABEZADOS;
 $fila = $filaInicioTabla;
-$hoja->fromArray(['ISBN', 'TÍTULO / USUARIO', 'EXISTENCIAS', 'SOLICITADO', 'REMISIONADO / FACTURADO', 'PENDIENTE', '% CUMPLIMIENTO'], null, 'A' . $fila);
+$hoja->fromArray(['ISBN', 'TÍTULO / USUARIO / COLEGIO (PEDIDOS)', 'EXISTENCIAS', 'SOLICITADO', 'REMISIONADO / FACTURADO', 'PENDIENTE', '% CUMPLIMIENTO'], null, 'A' . $fila);
 $hoja->getStyle('A' . $fila . ':G' . $fila)->applyFromArray($estiloEncabezado);
 $fila++;
 
@@ -125,6 +143,18 @@ foreach ($titulos as $t) {
         $hoja->getStyle('B' . $fila . ':F' . $fila)->applyFromArray($estiloUsuario);
         $hoja->getStyle('G' . $fila)->applyFromArray(estilo_cumplimiento($u['cumplimiento']));
         $fila++;
+
+        foreach ($u['colegios'] ?? [] as $c) {
+            $pedidos = $c['pedidos'] ? ' (Pedidos: ' . implode(', ', array_map(fn($p) => '#' . $p, $c['pedidos'])) . ')' : '';
+            $hoja->setCellValue('B' . $fila, '        • ' . ($c['colegio'] ?: '—') . $pedidos);
+            $hoja->setCellValue('D' . $fila, $c['solicitada']);
+            $hoja->setCellValue('E' . $fila, $c['remisionada']);
+            $hoja->setCellValue('F' . $fila, $c['pendiente']);
+            $hoja->setCellValue('G' . $fila, $c['cumplimiento'] / 100);
+            $hoja->getStyle('B' . $fila . ':F' . $fila)->applyFromArray($estiloColegio);
+            $hoja->getStyle('G' . $fila)->applyFromArray(estilo_cumplimiento($c['cumplimiento']));
+            $fila++;
+        }
     }
 }
 $finDatos = $fila - 1;

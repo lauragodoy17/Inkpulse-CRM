@@ -128,6 +128,9 @@ $es_admin = $tipo_sesion === 1;
     tr.bt-fila-usuario td { color: #475569; }
     tr.bt-fila-usuario td.bt-usuario { padding-left: 30px; }
     tr.bt-fila-usuario td.bt-usuario::before { content: "↳ "; color: #cbd5e1; }
+    tr.bt-fila-colegio td { color: #64748b; font-size: .8rem; }
+    tr.bt-fila-colegio td.bt-colegio { padding-left: 54px; }
+    tr.bt-fila-colegio td.bt-colegio::before { content: "• "; color: #cbd5e1; }
 
     .bt-badge-cump {
       display: inline-block; min-width: 54px; padding: 3px 10px; border-radius: 20px;
@@ -304,16 +307,24 @@ $es_admin = $tipo_sesion === 1;
           </a>
         </div>
         <div class="bo-section-body">
-          <div class="bo-filtro" style="max-width:340px;">
-            <label class="d-block" style="font-size:.75rem; color:#64748b; margin-bottom:4px;">Buscar</label>
-            <input type="text" id="bt-buscar" placeholder="Buscar por título, ISBN o usuario...">
+          <div style="display:flex; gap:16px; flex-wrap:wrap; margin-bottom:16px; align-items:end;">
+            <div style="min-width:240px;">
+              <label class="d-block" style="font-size:.75rem; color:#64748b; margin-bottom:4px;">Usuario</label>
+              <select id="bt-usuario" class="form-control form-control-sm" style="width:100%;">
+                <option value="">Todos</option>
+              </select>
+            </div>
+            <div class="bo-filtro" style="margin-bottom:0; flex:1; max-width:420px;">
+              <label class="d-block" style="font-size:.75rem; color:#64748b; margin-bottom:4px;">Buscar</label>
+              <input type="text" id="bt-buscar" placeholder="Buscar por título, ISBN, usuario, colegio o # pedido...">
+            </div>
           </div>
           <div class="table-responsive" style="max-height:72vh; overflow:auto;">
             <table class="bt-tabla" id="tabla-bt">
               <thead>
                 <tr>
                   <th>ISBN</th>
-                  <th>Título / Usuario</th>
+                  <th>Título / Usuario / Colegio y pedidos</th>
                   <th class="bt-num" title="Existencia en bodega General de World Office">Existencias</th>
                   <th class="bt-num">Solicitado</th>
                   <th class="bt-num" title="Cantidades de las remisiones (REM) y facturas (FV) relacionadas">Remisionado / Facturado</th>
@@ -766,28 +777,48 @@ $es_admin = $tipo_sesion === 1;
   // ── Backorder general de libros (por título) — usa el mismo #bo-periodo de arriba ──
   var ultimosTitulos = [];
 
+  // Filtro por usuario (desplegable) y búsqueda libre: un título se muestra si su nombre/ISBN
+  // coincide (con todos sus usuarios y colegios), o si coincide alguno de sus usuarios, colegios o
+  // pedidos (solo con lo que coincide). Con un usuario elegido, los totales del título son los de
+  // ese usuario.
   function renderTitulos(titulos) {
-    ultimosTitulos = titulos || [];
-    var $tbody = $('#bt-tbody');
-    if (!ultimosTitulos.length) {
-      $tbody.html('');
-      $('#bt-vacio').show();
-      return;
+    if (titulos !== undefined) {
+      ultimosTitulos = titulos || [];
+      llenarFiltroUsuarioTitulos();
     }
-    $('#bt-vacio').hide();
+    var idUsr = $('#bt-usuario').val() || '';
+    var q = $('#bt-buscar').val().trim().toLowerCase();
+    var coincide = function (txt) { return !q || String(txt || '').toLowerCase().indexOf(q) !== -1; };
 
-    var filas = ultimosTitulos.map(function (t) {
-      var filaTitulo = '<tr class="bt-fila-titulo" data-titulo="' + h(t.titulo.toLowerCase()) + '">' +
+    var filas = [];
+    ultimosTitulos.forEach(function (t) {
+      var usuarios = (t.usuarios || []).filter(function (u) { return !idUsr || String(u.id_usuario) === idUsr; });
+      if (!usuarios.length) return;
+      var tituloMatch = coincide(t.titulo) || coincide(t.isbn);
+      var bloques = [];
+      usuarios.forEach(function (u) {
+        var usuarioMatch = tituloMatch || coincide(u.usuario);
+        var colegios = (u.colegios || []).filter(function (c) {
+          return usuarioMatch || coincide(c.colegio) || (c.pedidos || []).some(function (p) { return coincide('#' + p); });
+        });
+        if (!usuarioMatch && !colegios.length) return;
+        bloques.push({ u: u, colegios: colegios });
+      });
+      if (!bloques.length) return;
+
+      var tot = idUsr ? bloques[0].u : t;
+      filas.push('<tr class="bt-fila-titulo">' +
         '<td style="white-space:nowrap;">' + h(t.isbn || '—') + '</td>' +
         '<td>' + h(t.titulo) + '</td>' +
         '<td class="bt-num">' + celdaExistencia(t) + '</td>' +
-        '<td class="bt-num">' + num(t.solicitada) + '</td>' +
-        '<td class="bt-num">' + num(t.remisionada) + '</td>' +
-        '<td class="bt-num">' + num(t.pendiente) + '</td>' +
-        '<td class="bt-num">' + badgeCumplimiento(t.cumplimiento) + '</td>' +
-        '</tr>';
-      var filasUsuario = (t.usuarios || []).map(function (u) {
-        return '<tr class="bt-fila-usuario" data-titulo="' + h(t.titulo.toLowerCase()) + '" data-usuario="' + h((u.usuario || '').toLowerCase()) + '">' +
+        '<td class="bt-num">' + num(tot.solicitada) + '</td>' +
+        '<td class="bt-num">' + num(tot.remisionada) + '</td>' +
+        '<td class="bt-num">' + num(tot.pendiente) + '</td>' +
+        '<td class="bt-num">' + badgeCumplimiento(tot.cumplimiento) + '</td>' +
+        '</tr>');
+      bloques.forEach(function (b) {
+        var u = b.u;
+        filas.push('<tr class="bt-fila-usuario">' +
           '<td></td>' +
           '<td class="bt-usuario">' + h(u.usuario || '—') + '</td>' +
           '<td class="bt-num"></td>' +
@@ -795,11 +826,60 @@ $es_admin = $tipo_sesion === 1;
           '<td class="bt-num">' + num(u.remisionada) + '</td>' +
           '<td class="bt-num">' + num(u.pendiente) + '</td>' +
           '<td class="bt-num">' + badgeCumplimiento(u.cumplimiento) + '</td>' +
-          '</tr>';
-      }).join('');
-      return filaTitulo + filasUsuario;
+          '</tr>');
+        b.colegios.forEach(function (c) {
+          var pedidos = (c.pedidos || []).map(function (p) {
+            return '<a href="pedido_colegio.php?id_pedido=' + p + '&tp=3" target="_blank">#' + p + '</a>';
+          }).join(', ');
+          filas.push('<tr class="bt-fila-colegio">' +
+            '<td></td>' +
+            '<td class="bt-colegio"><a href="reporte_backorders_pedido.php?id_colegio=' + c.id_colegio + '&id_periodo=' + c.id_periodo + '" target="_blank">' + h(c.colegio || '—') + '</a>' +
+              '<span class="bo-sub">Pedidos: ' + (pedidos || '—') + '</span></td>' +
+            '<td class="bt-num"></td>' +
+            '<td class="bt-num">' + num(c.solicitada) + '</td>' +
+            '<td class="bt-num">' + num(c.remisionada) + '</td>' +
+            '<td class="bt-num">' + num(c.pendiente) + '</td>' +
+            '<td class="bt-num">' + badgeCumplimiento(c.cumplimiento) + '</td>' +
+            '</tr>');
+        });
+      });
     });
+
     $('#bt-tbody').html(filas.join(''));
+    $('#bt-vacio').toggle(!filas.length);
+    actualizarEnlaceExcelTitulos();
+  }
+
+  // Opciones del desplegable de usuario: los que tienen algún libro pendiente en el período, con
+  // sus unidades pendientes; se conserva la selección si el usuario sigue en la lista.
+  function llenarFiltroUsuarioTitulos() {
+    var $sel = $('#bt-usuario');
+    var actual = $sel.val() || '';
+    var usuarios = {};
+    ultimosTitulos.forEach(function (t) {
+      (t.usuarios || []).forEach(function (u) {
+        var k = String(u.id_usuario);
+        if (!usuarios[k]) usuarios[k] = { id: k, nombre: u.usuario || '—', pendiente: 0 };
+        usuarios[k].pendiente += parseFloat(u.pendiente) || 0;
+      });
+    });
+    var lista = Object.keys(usuarios).map(function (k) { return usuarios[k]; })
+      .sort(function (a, b) { return a.nombre.localeCompare(b.nombre, 'es'); });
+    if ($sel.hasClass('select2-hidden-accessible')) $sel.select2('destroy');
+    $sel.html('<option value="">Todos</option>' + lista.map(function (u) {
+      return '<option value="' + h(u.id) + '">' + h(u.nombre) + ' (' + num(u.pendiente) + ' pend.)</option>';
+    }).join(''));
+    if (actual && usuarios[actual]) $sel.val(actual);
+    // Select2 para poder escribir y buscar el usuario, igual que el filtro de usuario del detalle.
+    $sel.select2({
+      placeholder: 'Todos',
+      allowClear: true,
+      width: '100%',
+      language: {
+        noResults: function () { return 'Sin resultados'; },
+        searching: function () { return 'Buscando...'; }
+      }
+    });
   }
 
   // ── Backorders por colegio: los pedidos del colegio sumados y lo devuelto (devoluciones de
@@ -867,39 +947,21 @@ $es_admin = $tipo_sesion === 1;
     $.getJSON('php/backorders_titulos_tabla.php', params, function (resp) {
       if (!resp.success) return;
       renderTitulos(resp.titulos);
-      actualizarEnlaceExcelTitulos();
     });
   }
   function actualizarEnlaceExcelTitulos() {
+    var qs = [];
     var idPeriodo = $('#bo-periodo').val();
-    $('#bt-link-excel').attr('href', 'php/backorders_titulos_excel.php' + (idPeriodo ? '?id_periodo=' + encodeURIComponent(idPeriodo) : ''));
+    var idUsr = $('#bt-usuario').val();
+    if (idPeriodo) qs.push('id_periodo=' + encodeURIComponent(idPeriodo));
+    if (idUsr) qs.push('id_usuario=' + encodeURIComponent(idUsr));
+    $('#bt-link-excel').attr('href', 'php/backorders_titulos_excel.php' + (qs.length ? '?' + qs.join('&') : ''));
   }
   cargarTablaTitulos();
   $('#bo-periodo').on('change', cargarTablaTitulos);
 
-  $('#bt-buscar').on('input', function () {
-    var q = this.value.trim().toLowerCase();
-    if (!q) { $('#tabla-bt tbody tr').show(); return; }
-    // Un título coincide si su propio nombre matchea, o si alguno de sus usuarios matchea —
-    // en ese caso se muestran el título (para dar contexto) y solo los usuarios que matchean.
-    // Coincidir por ISBN cuenta igual que por nombre del título (se muestran todos sus usuarios).
-    var titulosCoincidentes = {};
-    var titulosPropioMatch = {};
-    ultimosTitulos.forEach(function (t) {
-      var tituloMatch = t.titulo.toLowerCase().indexOf(q) !== -1 || (t.isbn || '').toLowerCase().indexOf(q) !== -1;
-      var usuarioMatch = (t.usuarios || []).some(function (u) { return (u.usuario || '').toLowerCase().indexOf(q) !== -1; });
-      if (tituloMatch || usuarioMatch) titulosCoincidentes[t.titulo.toLowerCase()] = true;
-      if (tituloMatch) titulosPropioMatch[t.titulo.toLowerCase()] = true;
-    });
-    $('#tabla-bt tbody tr').each(function () {
-      var $tr = $(this);
-      var titulo = $tr.data('titulo');
-      if (!titulosCoincidentes[titulo]) { $tr.hide(); return; }
-      if ($tr.hasClass('bt-fila-titulo')) { $tr.show(); return; }
-      var usuario = ($tr.data('usuario') || '').toString();
-      $tr.toggle(!!titulosPropioMatch[titulo] || usuario.indexOf(q) !== -1);
-    });
-  });
+  $('#bt-buscar').on('input', function () { renderTitulos(); });
+  $('#bt-usuario').on('change', function () { renderTitulos(); });
 
   // ── Cumplimiento de despachos por cliente — usa el mismo #bo-periodo de arriba ──
   var ultimosClientes = [];

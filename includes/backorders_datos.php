@@ -1405,6 +1405,18 @@ function obtener_datos_backorders_por_titulo($bdd, $idPeriodo = null, $idUsuario
             $titulos[$titulo]['usuarios'][$idUsr][$k] += $l[$k];
             $titulos[$titulo][$k] += $l[$k];
         }
+        // Colegio y pedidos a los que pertenece el pendiente del usuario (pedido por la usuaria 2026-12-17).
+        $kCol = $l['id_colegio'] . '|' . $l['id_periodo'];
+        if (!isset($titulos[$titulo]['usuarios'][$idUsr]['colegios'][$kCol])) {
+            $titulos[$titulo]['usuarios'][$idUsr]['colegios'][$kCol] = [
+                'id_colegio' => $l['id_colegio'], 'id_periodo' => $l['id_periodo'], 'colegio' => $l['colegio'],
+                'pedidos' => [], 'solicitada' => 0.0, 'despachada' => 0.0, 'remisionada' => 0.0, 'devuelta' => 0.0, 'pendiente' => 0.0,
+            ];
+        }
+        $col = &$titulos[$titulo]['usuarios'][$idUsr]['colegios'][$kCol];
+        foreach ($l['pedidos'] as $idP) $col['pedidos'][$idP] = (int)$idP;
+        foreach (['solicitada', 'despachada', 'remisionada', 'devuelta', 'pendiente'] as $k) $col[$k] += $l[$k];
+        unset($col);
     }
 
     // Existencia en bodega General de World Office, en un solo bulk para los títulos con pendiente
@@ -1428,6 +1440,18 @@ function obtener_datos_backorders_por_titulo($bdd, $idPeriodo = null, $idUsuario
             $u['devuelta'] = round($u['devuelta'], 2);
             $u['pendiente'] = round($u['pendiente'], 2);
             $u['cumplimiento'] = porcentaje_cumplimiento_backorder($u['solicitada'], $u['despachada']);
+            $colegiosU = [];
+            foreach ($u['colegios'] ?? [] as $col) {
+                $pedidos = array_values($col['pedidos']);
+                sort($pedidos);
+                $col['pedidos'] = $pedidos;
+                foreach (['solicitada', 'despachada', 'remisionada', 'devuelta', 'pendiente'] as $k) $col[$k] = round($col[$k], 2);
+                $col['cumplimiento'] = porcentaje_cumplimiento_backorder($col['solicitada'], $col['despachada']);
+                $colegiosU[] = $col;
+            }
+            // Primero el colegio con más unidades pendientes.
+            usort($colegiosU, fn($a, $b) => $b['pendiente'] <=> $a['pendiente'] ?: strcasecmp($a['colegio'], $b['colegio']));
+            $u['colegios'] = $colegiosU;
         }
         unset($u);
         // Dentro de un mismo título, primero quien tiene más unidades pendientes.
@@ -1589,7 +1613,9 @@ function obtener_backorders_por_colegio($bdd, $idPeriodo = null) {
             'libros' => $c['libros'],
         ];
     }
-    usort($resultado, fn($a, $b) => strcasecmp($a['colegio'], $b['colegio']));
+    // Primero el colegio con más unidades pendientes (pedido por la usuaria 2026-12-17); a igual
+    // pendiente, por nombre.
+    usort($resultado, fn($a, $b) => $b['pendiente'] <=> $a['pendiente'] ?: strcasecmp($a['colegio'], $b['colegio']));
     return ['colegios' => $resultado, 'sinSincronizar' => $calc['sinSincronizar'], 'preMigracion' => $calc['preMigracion']];
 }
 
