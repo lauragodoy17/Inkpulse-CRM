@@ -100,6 +100,33 @@ function informe_cobrar_fecha_valida($fecha, $porDefecto) {
     return $porDefecto;
 }
 
+/** "REM CEUR  7558" → "REM CEUR 7558", para cruzar el mismo documento entre dos reportes. */
+function informe_cobrar_clave_documento($documento) {
+    return preg_replace('/\s+/', ' ', trim((string)$documento));
+}
+
+/**
+ * Concepto de cada remisión y devolución: ["REM CEUR 7558" => concepto]. "Ventas por Documento" no lo
+ * trae; sale de "Ventas por Producto" (una fila por libro, todas con el concepto del documento).
+ * Devuelve null si World Office no respondió.
+ */
+function informe_cobrar_conceptos_remisiones($desde, $hasta) {
+    $clase = 'documentoMovimientoInventario';
+    $r = informe_cobrar_consultar_reporte('obtenerInformacionVentasProductos', 'REPORTE_VENTAS_PRODUCTO', [
+        informe_cobrar_filtro('documentoEncabezado.empresa.id', '', null, 0, 6, [INFORME_COBRAR_EMPRESA_WO], $clase),
+        informe_cobrar_filtro('documentoEncabezado.fecha', $desde, $hasta, 8, 3, null, $clase),
+        informe_cobrar_filtro('documentoEncabezado.documentoTipo.id', '', null, 0, 6, range(1, 80), $clase),
+    ], 'documentoEncabezado.prefijo');
+    if ($r['status'] !== 'OK') return null;
+    $conceptos = [];
+    foreach ($r['filas'] as $f) {
+        if (!in_array($f['documentoTipo'] ?? '', ['REM', 'DREM'], true)) continue;
+        $concepto = trim((string)($f['concepto'] ?? ''));
+        if ($concepto !== '') $conceptos[informe_cobrar_clave_documento($f['documento'] ?? '')] = $concepto;
+    }
+    return $conceptos;
+}
+
 /**
  * Datos del informe. Devuelve ['clientes' => [...], 'control_cartera' => float, 'control_remisiones' => float],
  * clientes ordenados por persona y temporada (ver informe_cobrar_clave_orden()), o ['error' => mensaje]
@@ -164,6 +191,8 @@ function obtener_informe_cobrar($corte, $ventasDesde, $ventasHasta) {
         ]);
     }
 
+    // Sin los conceptos el informe sigue sirviendo: se avisa en la columna en vez de dejarla vacía.
+    $conceptos = informe_cobrar_conceptos_remisiones($ventasDesde, $ventasHasta);
     $controlRemisiones = 0.0;
     foreach ($ventas['filas'] as $r) {
         $codigo = (string)($r['documentoTipo'] ?? '');
@@ -174,7 +203,9 @@ function obtener_informe_cobrar($corte, $ventasDesde, $ventasHasta) {
             'clasificacion' => informe_cobrar_clasificacion($codigo), 'codigo' => $codigo,
             'documento' => trim((string)($r['documento'] ?? '')),
             'fecha' => informe_cobrar_fecha_sql($r['fechaCalculada'] ?? ''),
-            'vencimiento' => null, 'cuenta' => '', 'concepto' => '',
+            'vencimiento' => null, 'cuenta' => '',
+            'concepto' => $conceptos === null ? 'No se pudo consultar el concepto en World Office'
+                : ($conceptos[informe_cobrar_clave_documento($r['documento'] ?? '')] ?? ''),
             'valor' => $valor, 'origen' => 'Remisiones',
         ]);
     }

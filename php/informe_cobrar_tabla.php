@@ -13,6 +13,7 @@ if (!in_array($tipo_sesion, [1, 2], true)) {
 }
 
 set_time_limit(180);
+ini_set('memory_limit', '512M');
 session_write_close();
 
 require_once("../includes/informe_cobrar_datos.php");
