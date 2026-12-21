@@ -2,11 +2,14 @@
 
 require_once("../php/aut.php");
 require_once("../conexion/bdd.php");
+require_once("../includes/ordenes_externas.php");
 
 if (!in_array($_SESSION["tipo"] ?? null, [1, 2])) {
     header("Location: ../index.php");
     exit;
 }
+
+oe_bloquear_si_anulada($bdd, $_POST['oe'] ?? 0);
 
 $sql_e = "UPDATE ordenes_externas SET estado = 4, fecha_cumplida = ? WHERE id = ?";
 

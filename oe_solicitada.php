@@ -1,6 +1,7 @@
 <?php
 require_once("php/aut.php");
 require_once("conexion/bdd.php");
+require_once("includes/ordenes_externas.php");
 
 if (($_SESSION["autentificado"] ?? '') === "SI" && !in_array($_SESSION["tipo"] ?? null, [1, 2])) {
     header("Location: index.php");
@@ -43,6 +44,10 @@ $descripcion = $pedido['descripcion'] == 3
     : ($desc_map[$pedido['descripcion']] ?? 'Otro');
 $cumplida    = $pedido['estado'] == 4;
 $en_proceso  = $pedido['estado'] == 2;
+$anulada     = $pedido['estado'] == ESTADO_ANULADO;
+// Una orden anulada se ve igual, pero solo de consulta.
+$editable    = $_SESSION['tipo'] != 8 && !$anulada;
+if ($anulada) crear_tabla_historial_estados($bdd);
 
 // Cargar entregas por material y determinar el número de columnas a mostrar (mín. 4)
 $entregas_por_material = [];
@@ -146,6 +151,7 @@ $total_cantidad_arr = $total_entregas_arr = $total_valor_arr = [];
     .pc-badge        { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 20px; }
     .pc-badge-green  { background: #dcfce7; color: #15803d; }
     .pc-badge-yellow { background: #fef3c7; color: #b45309; }
+    .pc-badge-red    { background: #fee2e2; color: #991b1b; }
     .pc-badge-blue   { background: #dbeafe; color: #1d4ed8; }
 
     .edit-row {
@@ -217,6 +223,7 @@ $total_cantidad_arr = $total_entregas_arr = $total_valor_arr = [];
     .mc-btn-teal  { background: #0d9488; color: #fff !important; }
     .mc-btn-blue  { background: #2563eb; color: #fff !important; }
     .mc-btn-amber { background: #d97706; color: #fff !important; }
+    .mc-btn-red   { background: #dc2626; color: #fff !important; }
     .mc-btn-green { background: #16a34a; color: #fff !important; }
 
     @media (max-width: 767px) {
@@ -248,7 +255,9 @@ $total_cantidad_arr = $total_entregas_arr = $total_valor_arr = [];
                 </ol>
               </nav>
             </div>
-            <?php if ($cumplida): ?>
+            <?php if ($anulada): ?>
+              <span class="pc-badge pc-badge-red d-print-none"><i class="bi bi-x-octagon-fill"></i> Anulada</span>
+            <?php elseif ($cumplida): ?>
               <span class="pc-badge pc-badge-green d-print-none"><i class="bi bi-check-circle-fill"></i> Cumplida <?= htmlspecialchars($pedido['fecha_cumplida']) ?></span>
             <?php elseif ($en_proceso): ?>
               <span class="pc-badge pc-badge-blue d-print-none"><i class="bi bi-box-seam"></i> En proceso de entrega</span>
@@ -258,6 +267,8 @@ $total_cantidad_arr = $total_entregas_arr = $total_valor_arr = [];
           </div>
         </div>
       </div>
+
+      <?php if ($anulada) echo html_motivo_anulacion(obtener_historial_estado($bdd, OE_MODULO_HISTORIAL, $oe, ESTADO_ANULADO), 'Orden externa anulada'); ?>
 
       <!-- Tarjetas informativas -->
       <div class="mc-cards">
@@ -283,11 +294,13 @@ $total_cantidad_arr = $total_entregas_arr = $total_valor_arr = [];
           </div>
         </div>
         <div class="mc-card">
-          <div class="mc-card-icon <?= $cumplida ? 'green' : ($en_proceso ? 'blue' : 'amber') ?>"><i class="bi bi-flag-fill"></i></div>
+          <div class="mc-card-icon <?= $anulada ? 'red' : ($cumplida ? 'green' : ($en_proceso ? 'blue' : 'amber')) ?>"><i class="bi bi-flag-fill"></i></div>
           <div>
             <p class="mc-card-label">Estado</p>
             <p class="mc-card-val">
-              <?php if ($cumplida): ?>
+              <?php if ($anulada): ?>
+                <span class="pc-badge pc-badge-red">Anulada</span>
+              <?php elseif ($cumplida): ?>
                 <span class="pc-badge pc-badge-green">Cumplida</span>
               <?php elseif ($en_proceso): ?>
                 <span class="pc-badge pc-badge-blue">En proceso</span>
@@ -350,7 +363,7 @@ $total_cantidad_arr = $total_entregas_arr = $total_valor_arr = [];
       <form method="POST" action="php/mod_oe.php" id="form_pedido">
 
         <!-- Campos editables (solo non-tipo8) -->
-        <?php if ($_SESSION['tipo'] != 8): ?>
+        <?php if ($editable): ?>
         <div class="edit-row d-print-none">
           <div class="row">
             <div class="col-md-3 col-sm-6">
@@ -402,7 +415,7 @@ $total_cantidad_arr = $total_entregas_arr = $total_valor_arr = [];
                   <th class="oe-entrega-th">Entrega <?= $c ?></th>
                   <?php endfor; ?>
                   <th id="th-total-entregado">Total entregado</th>
-                  <?php if ($_SESSION['tipo'] != 8): ?>
+                  <?php if ($editable): ?>
                   <th class="d-print-none">Acciones</th>
                   <?php endif; ?>
                 </tr>
@@ -423,7 +436,7 @@ $total_cantidad_arr = $total_entregas_arr = $total_valor_arr = [];
                 <tr id="<?= $mid ?>" data-mid="<?= $mid ?>">
                   <td><?= $i ?></td>
                   <td class="oe-titulo-td">
-                    <?php if ($_SESSION['tipo'] != 8): ?>
+                    <?php if ($editable): ?>
                       <select class="form-control titulo-select-edit" id="titulo_edit<?= $mid ?>" style="width:100%;min-width:180px">
                         <option value="<?= htmlspecialchars($mat['material']) ?>" selected><?= htmlspecialchars($mat['material']) ?></option>
                       </select>
@@ -432,14 +445,14 @@ $total_cantidad_arr = $total_entregas_arr = $total_valor_arr = [];
                     <?php endif; ?>
                   </td>
                   <td>
-                    <?php if ($_SESSION['tipo'] != 8): ?>
+                    <?php if ($editable): ?>
                       <input type="number" class="form-control dc" min="0" id="cantidad<?= $mid ?>" name="cantidad" value="<?= $mat['cantidad'] ?>">
                     <?php else: ?>
                       <?= $mat['cantidad'] ?>
                     <?php endif; ?>
                   </td>
                   <td>
-                    <?php if ($_SESSION['tipo'] != 8): ?>
+                    <?php if ($editable): ?>
                       <input type="number" step="0.01" class="form-control dc" min="0" id="costo<?= $mid ?>" name="costo" value="<?= $mat['costo'] ?>">
                     <?php else: ?>
                       $ <?= number_format($mat['costo'], 0, ',', '.') ?>
@@ -451,7 +464,7 @@ $total_cantidad_arr = $total_entregas_arr = $total_valor_arr = [];
                     <?php if (isset($ents[$c - 1])): ?>
                       <?= htmlspecialchars($ents[$c - 1]['cant_entregada']) ?>
                       <br><small class="text-muted"><?= htmlspecialchars(substr($ents[$c - 1]['fecha'], 0, 10)) ?></small>
-                    <?php elseif ($_SESSION['tipo'] != 8): ?>
+                    <?php elseif ($editable): ?>
                       <input type="number" class="form-control dc entrega-input" min="0" data-col="<?= $c ?>" id="entrega<?= $c ?>_<?= $mid ?>" placeholder="Cant.">
                       <input type="date" class="form-control dc entrega-fecha-input" data-col="<?= $c ?>" id="entregafecha<?= $c ?>_<?= $mid ?>">
                       <input type="hidden" name="entrega[<?= $c ?>][]" id="ent<?= $c ?>_<?= $mid ?>">
@@ -459,7 +472,7 @@ $total_cantidad_arr = $total_entregas_arr = $total_valor_arr = [];
                     </td>
                   <?php endfor; ?>
                   <td class="td-total-entregado"><?= $total_entr ?></td>
-                  <?php if ($_SESSION['tipo'] != 8): ?>
+                  <?php if ($editable): ?>
                   <td class="d-print-none" style="text-align:center">
                     <button type="button" class="btn-del" data-mid="<?= $mid ?>" title="Eliminar">
                       <i class="bi bi-trash"></i>
@@ -481,12 +494,12 @@ $total_cantidad_arr = $total_entregas_arr = $total_valor_arr = [];
                   <td class="td-valor">$ <?= number_format(array_sum($total_valor_arr), 0, ',', '.') ?></td>
                   <?php for ($c = 1; $c <= $num_cols; $c++): ?><td class="oe-entrega-td"></td><?php endfor; ?>
                   <td class="td-total-entregado"><?= array_sum($total_entregas_arr) ?></td>
-                  <?php if ($_SESSION['tipo'] != 8): ?><td class="d-print-none"></td><?php endif; ?>
+                  <?php if ($editable): ?><td class="d-print-none"></td><?php endif; ?>
                 </tr>
               </tfoot>
             </table>
           </div>
-          <?php if ($_SESSION['tipo'] != 8): ?>
+          <?php if ($editable): ?>
           <a id="agregar_col_entrega" class="add-col-btn d-print-none">
             <i class="bi bi-plus-circle"></i> Agregar columna de entrega
           </a>
@@ -494,7 +507,7 @@ $total_cantidad_arr = $total_entregas_arr = $total_valor_arr = [];
         </div>
 
         <!-- Agregar materiales -->
-        <?php if ($_SESSION['tipo'] != 8): ?>
+        <?php if ($editable): ?>
         <?php for ($j = 1; $j < 100; $j++): ?>
         <div id="agg_l<?= $j ?>" class="material-block d-none d-print-none">
           <div class="mat-header">
@@ -536,7 +549,7 @@ $total_cantidad_arr = $total_entregas_arr = $total_valor_arr = [];
         <div class="mc-obs-wrap">
           <p class="mc-obs-label"><i class="bi bi-chat-text"></i> Observaciones</p>
           <textarea name="observaciones" id="observaciones"
-            <?= $_SESSION['tipo'] == 8 ? 'readonly' : '' ?>
+            <?= !$editable ? 'readonly' : '' ?>
             placeholder="Observaciones"><?= htmlspecialchars($pedido['observaciones']) ?></textarea>
         </div>
 
@@ -547,23 +560,34 @@ $total_cantidad_arr = $total_entregas_arr = $total_valor_arr = [];
           <button type="button" id="imprimir" class="mc-btn mc-btn-teal">
             <i class="bi bi-printer"></i> Imprimir
           </button>
-          <?php if ($_SESSION['tipo'] != 8): ?>
+          <?php if ($editable): ?>
             <button type="button" class="mc-btn mc-btn-amber" id="entregar">
               <i class="bi bi-box-seam"></i> Entregar
             </button>
           <?php endif; ?>
-          <?php if ($_SESSION['tipo'] != 8): ?>
+          <?php if ($editable): ?>
           <button type="button" class="mc-btn mc-btn-blue" id="modificar">
             <i class="bi bi-floppy"></i> Guardar cambios
           </button>
           <?php endif; ?>
-          <?php if ($_SESSION['tipo'] != 8 && in_array($pedido['estado'], [0, 2])): ?>
+          <?php if ($editable && in_array($pedido['estado'], [0, 2])): ?>
             <button type="button" class="mc-btn mc-btn-green" id="cumplida">
               <i class="bi bi-check-circle"></i> Cumplida
             </button>
           <?php endif; ?>
+          <?php if ($editable && in_array($pedido['estado'], OE_ESTADOS_ANULABLES)): ?>
+            <button type="button" class="mc-btn mc-btn-red" id="anular">
+              <i class="bi bi-x-octagon"></i> Anular
+            </button>
+          <?php endif; ?>
         </div>
 
+      </form>
+
+      <!-- Aparte del formulario de la orden: anular no guarda cambios ni entregas a medio llenar -->
+      <form method="POST" action="php/anular_oe.php" id="form_anular">
+        <input type="hidden" name="oe" value="<?= $oe ?>">
+        <input type="hidden" name="motivo" id="motivo_anular">
       </form>
 
     </div>
@@ -576,6 +600,8 @@ $total_cantidad_arr = $total_entregas_arr = $total_valor_arr = [];
 <script src="vendors/scripts/process.js"></script>
 <script src="vendors/scripts/layout-settings.js"></script>
 <script src="src/plugins/select2/dist/js/select2.min.js"></script>
+<script src="src/ink-alerts.js"></script>
+<script src="src/motivo-anulacion.js"></script>
 <script>
 $(document).ready(function () {
   $('#proveedor').select2({
@@ -611,6 +637,16 @@ $(document).ready(function () {
   $('#entregar').on('click', function () { $('#form_pedido').attr('action', 'php/entregar_oe.php').submit(); });
   $('#cumplida').on('click', function () { $('#form_pedido').attr('action', 'php/cumplir_oe.php').submit(); });
   $('#modificar').on('click', function () { $('#form_pedido').attr('action', 'php/mod_oe.php').submit(); });
+  $('#anular').on('click', function () {
+    inkMotivoAnulacion({
+      title: '¿Anular esta orden externa?',
+      text: '<?= $max_entregas > 0 ? 'Ya tiene entregas registradas: se conservan, pero la orden no admitirá más cambios. ' : '' ?>Esta acción no se puede deshacer.',
+      btnOk: 'Sí, anular'
+    }, function (motivo) {
+      $('#motivo_anular').val(motivo);
+      $('#form_anular').submit();
+    });
+  });
   $('#imprimir').on('click', function () { window.print(); });
 
   // Eliminar fila de material existente

@@ -11,13 +11,13 @@ $sql = "SELECT o.id as oeid, o.fecha, o.estado, o.anio, o.proveedor, o.solicitan
         CONCAT(u.nombres,' ',u.apellidos) AS usuario
         FROM ordenes_externas o
         JOIN usuarios u ON u.id = o.usuario
-        WHERE o.estado != 3
         ORDER BY o.id DESC";
 
 $req = $bdd->prepare($sql);
 $req->execute();
 $ops   = $req->fetchAll();
-$total = count($ops);
+// Las anuladas se listan (marcadas) para poder consultarlas, pero no cuentan como activas.
+$total = count(array_filter($ops, fn($o) => $o['estado'] != 3));
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -42,6 +42,7 @@ $total = count($ops);
     .oe-badge { display: inline-block; padding: 3px 10px; border-radius: 20px; font-size: .72rem; font-weight: 600; }
     .oe-badge-green { background: #dcfce7; color: #166534; }
     .oe-badge-red   { background: #fee2e2; color: #991b1b; }
+    .oe-badge-gray  { background: #e2e8f0; color: #475569; }
     .oe-link { color: #6d28d9; font-weight: 600; text-decoration: none; }
     .oe-link:hover { text-decoration: underline; }
     .ft-date-range { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -92,6 +93,7 @@ $total = count($ops);
           <option value="">Todas</option>
           <option value="si">Cumplidas</option>
           <option value="no">Pendientes</option>
+          <option value="anulada">Anuladas</option>
         </select>
         <div class="ft-date-range">
           <span class="ft-date-label">Desde</span>
@@ -124,9 +126,10 @@ $total = count($ops);
             <tbody>
               <?php foreach ($ops as $op):
                 $cumplida = $op['estado'] == 4;
+                $anulada = $op['estado'] == 3;
                 $fecha_raw = substr($op['fecha'], 0, 10);
               ?>
-              <tr data-fecha="<?= $fecha_raw ?>" data-cumplida="<?= $cumplida ? 'si' : 'no' ?>">
+              <tr data-fecha="<?= $fecha_raw ?>" data-cumplida="<?= $anulada ? 'anulada' : ($cumplida ? 'si' : 'no') ?>">
                 <td><a href="oe_solicitada.php?oe=<?= $op['oeid'] ?>" class="oe-link"><?= htmlspecialchars($op['anio'] . ' - ' . $op['oeid']) ?></a></td>
                 <td><?= htmlspecialchars($op['usuario']) ?></td>
                 <td><?= htmlspecialchars($op['fecha']) ?></td>
@@ -134,7 +137,9 @@ $total = count($ops);
                 <td><?= htmlspecialchars($op['empresa_solicitante']) ?></td>
                 <td><?= htmlspecialchars($op['proveedor']) ?></td>
                 <td>
-                  <?php if ($cumplida): ?>
+                  <?php if ($anulada): ?>
+                    <span class="oe-badge oe-badge-gray"><i class="bi bi-x-octagon mr-1"></i>Anulada</span>
+                  <?php elseif ($cumplida): ?>
                     <span class="oe-badge oe-badge-green"><i class="bi bi-check-circle mr-1"></i>Sí</span>
                   <?php else: ?>
                     <span class="oe-badge oe-badge-red"><i class="bi bi-clock mr-1"></i>No</span>

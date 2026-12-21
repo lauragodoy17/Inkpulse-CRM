@@ -1,6 +1,7 @@
 <?php
 require_once("../php/aut.php");
 require_once("../conexion/bdd.php");
+require_once("../includes/ordenes_externas.php");
 
 if (!in_array($_SESSION["tipo"] ?? null, [1, 2])) {
     header("Location: ../index.php");
@@ -11,6 +12,8 @@ header("Content-Type:text/html;charset=utf-8");
 
 $error = null;
 $oe    = intval($_POST['oe'] ?? 0);
+
+oe_bloquear_si_anulada($bdd, $oe);
 
 // Eliminar materiales que ya no están en el formulario
 $req = $bdd->prepare("SELECT id FROM materiales_oe WHERE oeid = ?");
