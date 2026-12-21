@@ -26,4 +26,6 @@ $idPeriodo = isset($_GET['id_periodo']) && $_GET['id_periodo'] !== ''
     : $infoPeriodos['periodoActivo'];
 
 $datos = obtener_datos_backorders_por_titulo($bdd, $idPeriodo);
-echo json_encode(['success' => true, 'idPeriodo' => $idPeriodo] + $infoPeriodos + $datos);
+// Usuarios distribuidores (tipo 6): la pestaña "Distribuidores" solo agrupa los pendientes de ellos.
+$distribuidores = array_map('intval', $bdd->query("SELECT id FROM usuarios WHERE tipo = 6")->fetchAll(PDO::FETCH_COLUMN));
+echo json_encode(['success' => true, 'idPeriodo' => $idPeriodo, 'distribuidores' => $distribuidores] + $infoPeriodos + $datos);

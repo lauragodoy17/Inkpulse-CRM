@@ -132,6 +132,16 @@ $es_admin = $tipo_sesion === 1;
     tr.bt-fila-colegio td.bt-colegio { padding-left: 54px; }
     tr.bt-fila-colegio td.bt-colegio::before { content: "• "; color: #cbd5e1; }
 
+    /* Pestañas del cuadro (mismo estilo de la ficha del colegio en Zonificación) */
+    .bt-tabs { margin-bottom: 18px; }
+    .bt-nota { font-size: .8rem; color: #64748b; margin: 0 0 14px; }
+    tr.bt-plegable { cursor: pointer; }
+    tr.bt-plegable:hover td { background: #eef2ff; }
+    .bt-flecha { border: 0; background: none; padding: 0 6px 0 0; color: #1d4ed8; cursor: pointer; line-height: 1; }
+    .bt-flecha i { display: inline-block; transition: transform .15s; }
+    .bt-flecha[aria-expanded="true"] i { transform: rotate(90deg); }
+    .bt-tabla .bt-con-flecha { display: flex; align-items: flex-start; }
+
     .bt-badge-cump {
       display: inline-block; min-width: 54px; padding: 3px 10px; border-radius: 20px;
       font-size: .78rem; font-weight: 700; text-align: center;
@@ -307,8 +317,17 @@ $es_admin = $tipo_sesion === 1;
           </a>
         </div>
         <div class="bo-section-body">
+          <ul class="nav nav-tabs customtab bt-tabs" id="bt-tabs" role="tablist">
+            <li class="nav-item"><a class="nav-link active" href="#seccion-titulos" role="tab" aria-controls="bt-panel" aria-selected="true" data-vista="libros">Libros</a></li>
+            <li class="nav-item"><a class="nav-link" href="#seccion-titulos" role="tab" aria-controls="bt-panel" aria-selected="false" data-vista="colegios">Colegios</a></li>
+            <li class="nav-item"><a class="nav-link" href="#seccion-titulos" role="tab" aria-controls="bt-panel" aria-selected="false" data-vista="distribuidores">Distribuidores</a></li>
+            <li class="nav-item"><a class="nav-link" href="#seccion-titulos" role="tab" aria-controls="bt-panel" aria-selected="false" data-vista="web">Pendientes página web</a></li>
+            <li class="nav-item"><a class="nav-link" href="#seccion-titulos" role="tab" aria-controls="bt-panel" aria-selected="false" data-vista="sa">Pendientes pedidos sin adopción</a></li>
+          </ul>
+          <div id="bt-panel" role="tabpanel">
+          <p class="bt-nota" id="bt-nota" style="display:none;"></p>
           <div style="display:flex; gap:16px; flex-wrap:wrap; margin-bottom:16px; align-items:end;">
-            <div style="min-width:240px;">
+            <div style="min-width:240px;" id="bt-filtro-usuario">
               <label class="d-block" style="font-size:.75rem; color:#64748b; margin-bottom:4px;">Usuario</label>
               <select id="bt-usuario" class="form-control form-control-sm" style="width:100%;">
                 <option value="">Todos</option>
@@ -316,26 +335,18 @@ $es_admin = $tipo_sesion === 1;
             </div>
             <div class="bo-filtro" style="margin-bottom:0; flex:1; max-width:420px;">
               <label class="d-block" style="font-size:.75rem; color:#64748b; margin-bottom:4px;">Buscar</label>
-              <input type="text" id="bt-buscar" placeholder="Buscar por título, ISBN, usuario, colegio o # pedido...">
+              <input type="text" id="bt-buscar">
             </div>
+            <button type="button" class="bo-btn bo-btn-outline" id="bt-expandir" style="padding:6px 16px; font-size:.82rem;">Expandir todo</button>
           </div>
           <div class="table-responsive" style="max-height:72vh; overflow:auto;">
             <table class="bt-tabla" id="tabla-bt">
-              <thead>
-                <tr>
-                  <th>ISBN</th>
-                  <th>Título / Usuario / Colegio y pedidos</th>
-                  <th class="bt-num" title="Existencia en bodega General de World Office">Existencias</th>
-                  <th class="bt-num">Solicitado</th>
-                  <th class="bt-num" title="Cantidades de las remisiones (REM) y facturas (FV) relacionadas">Remisionado / Facturado</th>
-                  <th class="bt-num">Pendiente</th>
-                  <th class="bt-num">% Cumplimiento</th>
-                </tr>
-              </thead>
+              <thead id="bt-thead"></thead>
               <tbody id="bt-tbody"></tbody>
             </table>
           </div>
-          <div class="bo-vacio" id="bt-vacio" style="display:none;">No hay backorders pendientes para mostrar.</div>
+          <div class="bo-vacio" id="bt-vacio" style="display:none;"></div>
+          </div>
         </div>
       </div>
 
@@ -774,80 +785,250 @@ $es_admin = $tipo_sesion === 1;
     });
   });
 
-  // ── Backorder general de libros (por título) — usa el mismo #bo-periodo de arriba ──
+  // ── Backorder general de libros — usa el mismo #bo-periodo de arriba ──
+  // Una pestaña por agrupación. Cada una arma un árbol de filas plegables:
+  //   libros          libro → usuario → colegio (con sus pedidos)
+  //   colegios        colegio → libros
+  //   distribuidores  distribuidor → colegio → libros
+  //   web             pedido de la tienda → libros (módulo Faltantes página web)
+  //   sa              pedido sin adopción → libros (módulo Backorders sin adopción)
+  // Las tres primeras salen de los mismos datos (php/backorders_titulos_tabla.php).
+  var VISTAS = {
+    libros: { nombre: 'Título / Usuario / Colegio y pedidos', despachado: 'Remisionado / Facturado', existencias: true,
+              buscar: 'Buscar por título, ISBN, usuario, colegio o # pedido...' },
+    colegios: { nombre: 'Colegio / Libro', despachado: 'Remisionado / Facturado', existencias: true,
+              buscar: 'Buscar por colegio, usuario, # pedido, título o ISBN...' },
+    distribuidores: { nombre: 'Distribuidor / Colegio / Libro', despachado: 'Remisionado / Facturado', existencias: true,
+              buscar: 'Buscar por distribuidor, colegio, # pedido, título o ISBN...' },
+    web: { nombre: 'Pedido página web / Libro', despachado: 'Llegaron', existencias: false,
+              buscar: 'Buscar por # pedido, colegio, paquete, título o ISBN...',
+              nota: 'Libros registrados en <a href="faltantes_paquetes.php" target="_blank">Faltantes página web</a> que aún no llegan. No dependen del período.' },
+    sa: { nombre: 'Pedido sin adopción / Libro', despachado: 'Atendido', existencias: false,
+              buscar: 'Buscar por # pedido, cliente, título o ISBN...',
+              nota: 'Libros registrados en <a href="backorders_sa.php" target="_blank">Backorders sin adopción</a> que siguen pendientes. No dependen del período.' }
+  };
+  var vistaBt = 'libros';
   var ultimosTitulos = [];
+  var idsDistribuidores = {};
+  // null = cargando, false = no se pudo cargar.
+  var datosBt = { titulos: null, web: null, sa: null };
+  var plegadoBt = {};       // clave de la fila => true/false cuando el usuario la abre o la cierra
+  var expandirBt = false;   // "Expandir todo"
 
-  // Filtro por usuario (desplegable) y búsqueda libre: un título se muestra si su nombre/ISBN
-  // coincide (con todos sus usuarios y colegios), o si coincide alguno de sus usuarios, colegios o
-  // pedidos (solo con lo que coincide). Con un usuario elegido, los totales del título son los de
-  // ese usuario.
-  function renderTitulos(titulos) {
-    if (titulos !== undefined) {
-      ultimosTitulos = titulos || [];
-      llenarFiltroUsuarioTitulos();
-    }
-    var idUsr = $('#bt-usuario').val() || '';
-    var q = $('#bt-buscar').val().trim().toLowerCase();
-    var coincide = function (txt) { return !q || String(txt || '').toLowerCase().indexOf(q) !== -1; };
+  function enlacesPedidos(pedidos) {
+    return (pedidos || []).map(function (p) {
+      return '<a href="pedido_colegio.php?id_pedido=' + p + '&tp=3" target="_blank">#' + p + '</a>';
+    }).join(', ') || '—';
+  }
+  function textoPedidos(pedidos) { return (pedidos || []).map(function (p) { return '#' + p; }).join(' '); }
+  function htmlColegio(c) {
+    return '<a href="reporte_backorders_pedido.php?id_colegio=' + c.id_colegio + '&id_periodo=' + c.id_periodo + '" target="_blank">' + h(c.colegio || '—') + '</a>';
+  }
+  function nodo(clave, html, txt, extra) {
+    return $.extend({ clave: clave, html: html, txt: txt, isbn: '', existencia: '', solicitada: 0, despachada: 0, remisionada: 0, pendiente: 0, hijos: [] }, extra);
+  }
+  function sumarNodo(n, x) {
+    ['solicitada', 'despachada', 'remisionada', 'pendiente'].forEach(function (k) { n[k] += parseFloat(x[k]) || 0; });
+  }
+  function cantidades(x) { return { solicitada: x.solicitada, despachada: x.despachada, remisionada: x.remisionada, pendiente: x.pendiente }; }
+  // Primero lo que tiene más unidades pendientes, en todos los niveles.
+  function ordenarNodos(lista) {
+    lista.sort(function (a, b) { return (b.pendiente - a.pendiente) || a.txt.localeCompare(b.txt, 'es'); });
+    lista.forEach(function (n) { ordenarNodos(n.hijos); });
+    return lista;
+  }
 
-    var filas = [];
-    ultimosTitulos.forEach(function (t) {
+  // Los libros conservan el orden de prioridad del servidor (menor % de cumplimiento primero). Con
+  // un usuario elegido, los totales del título son los de ese usuario.
+  function arbolLibros(idUsr) {
+    var lista = [];
+    ultimosTitulos.forEach(function (t, i) {
       var usuarios = (t.usuarios || []).filter(function (u) { return !idUsr || String(u.id_usuario) === idUsr; });
       if (!usuarios.length) return;
-      var tituloMatch = coincide(t.titulo) || coincide(t.isbn);
-      var bloques = [];
-      usuarios.forEach(function (u) {
-        var usuarioMatch = tituloMatch || coincide(u.usuario);
-        var colegios = (u.colegios || []).filter(function (c) {
-          return usuarioMatch || coincide(c.colegio) || (c.pedidos || []).some(function (p) { return coincide('#' + p); });
+      var n = nodo('l' + i, h(t.titulo), t.titulo + ' ' + (t.isbn || ''),
+        $.extend({ isbn: t.isbn || '—', existencia: celdaExistencia(t) }, cantidades(idUsr ? usuarios[0] : t)));
+      n.hijos = usuarios.map(function (u) {
+        var nu = nodo(n.clave + 'u' + u.id_usuario, h(u.usuario || '—'), u.usuario || '', cantidades(u));
+        nu.hijos = (u.colegios || []).map(function (c) {
+          return nodo(nu.clave + 'c' + c.id_colegio + '_' + c.id_periodo,
+            htmlColegio(c) + '<span class="bo-sub">Pedidos: ' + enlacesPedidos(c.pedidos) + '</span>',
+            (c.colegio || '') + ' ' + textoPedidos(c.pedidos), cantidades(c));
         });
-        if (!usuarioMatch && !colegios.length) return;
-        bloques.push({ u: u, colegios: colegios });
+        return nu;
       });
-      if (!bloques.length) return;
+      lista.push(n);
+    });
+    return lista;
+  }
 
-      var tot = idUsr ? bloques[0].u : t;
-      filas.push('<tr class="bt-fila-titulo">' +
-        '<td style="white-space:nowrap;">' + h(t.isbn || '—') + '</td>' +
-        '<td>' + h(t.titulo) + '</td>' +
-        '<td class="bt-num">' + celdaExistencia(t) + '</td>' +
-        '<td class="bt-num">' + num(tot.solicitada) + '</td>' +
-        '<td class="bt-num">' + num(tot.remisionada) + '</td>' +
-        '<td class="bt-num">' + num(tot.pendiente) + '</td>' +
-        '<td class="bt-num">' + badgeCumplimiento(tot.cumplimiento) + '</td>' +
-        '</tr>');
-      bloques.forEach(function (b) {
-        var u = b.u;
-        filas.push('<tr class="bt-fila-usuario">' +
-          '<td></td>' +
-          '<td class="bt-usuario">' + h(u.usuario || '—') + '</td>' +
-          '<td class="bt-num"></td>' +
-          '<td class="bt-num">' + num(u.solicitada) + '</td>' +
-          '<td class="bt-num">' + num(u.remisionada) + '</td>' +
-          '<td class="bt-num">' + num(u.pendiente) + '</td>' +
-          '<td class="bt-num">' + badgeCumplimiento(u.cumplimiento) + '</td>' +
-          '</tr>');
-        b.colegios.forEach(function (c) {
-          var pedidos = (c.pedidos || []).map(function (p) {
-            return '<a href="pedido_colegio.php?id_pedido=' + p + '&tp=3" target="_blank">#' + p + '</a>';
-          }).join(', ');
-          filas.push('<tr class="bt-fila-colegio">' +
-            '<td></td>' +
-            '<td class="bt-colegio"><a href="reporte_backorders_pedido.php?id_colegio=' + c.id_colegio + '&id_periodo=' + c.id_periodo + '" target="_blank">' + h(c.colegio || '—') + '</a>' +
-              '<span class="bo-sub">Pedidos: ' + (pedidos || '—') + '</span></td>' +
-            '<td class="bt-num"></td>' +
-            '<td class="bt-num">' + num(c.solicitada) + '</td>' +
-            '<td class="bt-num">' + num(c.remisionada) + '</td>' +
-            '<td class="bt-num">' + num(c.pendiente) + '</td>' +
-            '<td class="bt-num">' + badgeCumplimiento(c.cumplimiento) + '</td>' +
-            '</tr>');
+  // Los mismos pendientes vistos desde el colegio; con porDistribuidor, un nivel más arriba y solo
+  // los usuarios distribuidores.
+  function arbolColegios(idUsr, porDistribuidor) {
+    var colegios = {}, distribuidores = {};
+    ultimosTitulos.forEach(function (t, i) {
+      (t.usuarios || []).forEach(function (u) {
+        if (idUsr && String(u.id_usuario) !== idUsr) return;
+        if (porDistribuidor && !idsDistribuidores[u.id_usuario]) return;
+        (u.colegios || []).forEach(function (c) {
+          var k = (porDistribuidor ? 'd' + u.id_usuario : '') + 'c' + c.id_colegio + '_' + c.id_periodo;
+          if (!colegios[k]) {
+            colegios[k] = nodo(k, '', '', { col: c, usuario: u.usuario || '—', pedidos: {} });
+            if (porDistribuidor) {
+              var kd = 'd' + u.id_usuario;
+              if (!distribuidores[kd]) distribuidores[kd] = nodo(kd, h(u.usuario || '—'), u.usuario || '');
+              distribuidores[kd].hijos.push(colegios[k]);
+            }
+          }
+          var n = colegios[k];
+          (c.pedidos || []).forEach(function (p) { n.pedidos[p] = p; });
+          sumarNodo(n, c);
+          if (porDistribuidor) sumarNodo(distribuidores['d' + u.id_usuario], c);
+          n.hijos.push(nodo(k + 'l' + i, h(t.titulo), t.titulo + ' ' + (t.isbn || ''),
+            $.extend({ isbn: t.isbn || '—', existencia: celdaExistencia(t) }, cantidades(c))));
         });
       });
     });
+    var lista = Object.keys(colegios).map(function (k) {
+      var n = colegios[k];
+      var pedidos = Object.keys(n.pedidos).map(function (p) { return n.pedidos[p]; });
+      n.html = htmlColegio(n.col) +
+        (porDistribuidor ? '' : '<span class="bo-sub">' + h(n.usuario) + '</span>') +
+        '<span class="bo-sub">Pedidos: ' + enlacesPedidos(pedidos) + '</span>';
+      n.txt = (n.col.colegio || '') + ' ' + (porDistribuidor ? '' : n.usuario + ' ') + textoPedidos(pedidos);
+      return n;
+    });
+    if (porDistribuidor) lista = Object.keys(distribuidores).map(function (k) { return distribuidores[k]; });
+    return ordenarNodos(lista);
+  }
+
+  function arbolWeb() {
+    return ordenarNodos((datosBt.web || []).map(function (p, i) {
+      var colegios = (p.colegios || []).join(', '), paquetes = (p.paquetes || []).join(', ');
+      var n = nodo('w' + i, 'Pedido #' + h(p.numero) + '<span class="bo-sub">' + h(colegios) + '</span><span class="bo-sub">Paquete: ' + h(paquetes) + '</span>',
+        '#' + p.numero + ' ' + colegios + ' ' + paquetes);
+      (p.libros || []).forEach(function (l) {
+        if (l.pendiente <= 0) return;
+        var x = { solicitada: l.cantidad, despachada: l.llegada, remisionada: l.llegada, pendiente: l.pendiente };
+        sumarNodo(n, x);
+        n.hijos.push(nodo(n.clave + 'l' + l.id, h(l.libro), l.libro + ' ' + (l.isbn || ''), $.extend({ isbn: l.isbn || '—' }, x)));
+      });
+      return n;
+    }));
+  }
+
+  // Vista de pedido_colegio_sa.php según el estado del pedido (igual que BSA.linkPedido en src/backorders_sa.js).
+  var TP_PEDIDO_SA = { 1: 2, 2: 3, 3: 5, 4: 4, 5: 6, 6: 7, 7: 8 };
+  function arbolSinAdopcion() {
+    var grupos = {};
+    (datosBt.sa || []).forEach(function (b) {
+      // Los registrados antes de asociar el pedido solo tienen el cliente.
+      var k = b.id_pedido2 ? 's' + b.id_pedido2 : 't' + b.tercero_id_wo;
+      if (!grupos[k]) {
+        grupos[k] = nodo(k, (b.id_pedido2 ? 'Pedido <a href="pedido_colegio_sa.php?id_pedido=' + b.id_pedido2 + '&tp=' + (TP_PEDIDO_SA[b.estado_pedido2] || 2) + '" target="_blank">#' + b.id_pedido2 + '</a>' : 'Sin número de pedido') + '<span class="bo-sub">' + h(b.tercero) + '</span>',
+          (b.id_pedido2 ? '#' + b.id_pedido2 + ' ' : '') + b.tercero);
+      }
+      var x = { solicitada: b.cantidad_solicitada, despachada: b.cantidad_atendida, remisionada: b.cantidad_atendida, pendiente: b.cantidad_pendiente };
+      sumarNodo(grupos[k], x);
+      grupos[k].hijos.push(nodo(k + 'b' + b.id, h(b.libro), b.libro + ' ' + (b.isbn || ''), $.extend({ isbn: b.isbn || '—' }, x)));
+    });
+    return ordenarNodos(Object.keys(grupos).map(function (k) { return grupos[k]; }));
+  }
+
+  // Búsqueda: si coincide la fila se muestra con todo su detalle; si no, solo con lo que coincide
+  // dentro de ella (y se abre para que se vea).
+  function filtrarNodo(n, q) {
+    if (!q || n.txt.toLowerCase().indexOf(q) !== -1) return n;
+    var hijos = n.hijos.map(function (x) { return filtrarNodo(x, q); }).filter(Boolean);
+    return hijos.length ? $.extend({}, n, { hijos: hijos, abrir: true }) : null;
+  }
+
+  function filasNodo(n, nivel, vista, filas) {
+    var abierto = plegadoBt[n.clave] !== undefined ? plegadoBt[n.clave] : (expandirBt || !!n.abrir);
+    var plegable = n.hijos.length > 0;
+    var clase = ['bt-fila-titulo', 'bt-fila-usuario', 'bt-fila-colegio'][nivel];
+    var claseNombre = ['', 'bt-usuario', 'bt-colegio'][nivel];
+    var contenido = plegable
+      ? '<button type="button" class="bt-flecha" aria-label="Ver detalle" aria-expanded="' + abierto + '"><i class="bi bi-chevron-right"></i></button>' + '<span>' + n.html + '</span>'
+      : n.html;
+    if (plegable && nivel === 0) contenido = '<div class="bt-con-flecha">' + contenido + '</div>';
+    filas.push('<tr class="' + clase + (plegable ? ' bt-plegable" data-clave="' + h(n.clave) + '" data-abierto="' + (abierto ? 1 : 0) : '') + '">' +
+      '<td style="white-space:nowrap;">' + h(n.isbn) + '</td>' +
+      '<td class="' + claseNombre + '">' + contenido + '</td>' +
+      (vista.existencias ? '<td class="bt-num">' + n.existencia + '</td>' : '') +
+      '<td class="bt-num">' + num(n.solicitada) + '</td>' +
+      '<td class="bt-num">' + num(n.remisionada) + '</td>' +
+      '<td class="bt-num">' + num(n.pendiente) + '</td>' +
+      '<td class="bt-num">' + badgeCumplimiento(Math.round(calcularCumplimiento(n.solicitada, n.despachada) * 10) / 10) + '</td>' +
+      '</tr>');
+    if (abierto) n.hijos.forEach(function (x) { filasNodo(x, nivel + 1, vista, filas); });
+  }
+
+  function renderTitulos() {
+    var vista = VISTAS[vistaBt];
+    var deAdopcion = vistaBt !== 'web' && vistaBt !== 'sa';
+    var idUsr = $('#bt-usuario').val() || '';
+    var q = $('#bt-buscar').val().trim().toLowerCase();
+    var estado = datosBt[deAdopcion ? 'titulos' : vistaBt];
+
+    $('#bt-filtro-usuario').toggle(deAdopcion);
+    $('#bt-nota').html(vista.nota || '').toggle(!!vista.nota);
+    $('#bt-buscar').attr('placeholder', vista.buscar);
+    $('#bt-expandir').text(expandirBt ? 'Contraer todo' : 'Expandir todo');
+    $('#bt-thead').html('<tr><th>ISBN</th><th>' + vista.nombre + '</th>' +
+      (vista.existencias ? '<th class="bt-num" title="Existencia en bodega General de World Office">Existencias</th>' : '') +
+      '<th class="bt-num">Solicitado</th>' +
+      '<th class="bt-num"' + (deAdopcion ? ' title="Cantidades de las remisiones (REM) y facturas (FV) relacionadas"' : '') + '>' + vista.despachado + '</th>' +
+      '<th class="bt-num">Pendiente</th><th class="bt-num">% Cumplimiento</th></tr>');
+
+    var nodos = !estado ? []
+      : vistaBt === 'libros' ? arbolLibros(idUsr)
+      : vistaBt === 'colegios' ? arbolColegios(idUsr, false)
+      : vistaBt === 'distribuidores' ? arbolColegios(idUsr, true)
+      : vistaBt === 'web' ? arbolWeb() : arbolSinAdopcion();
+    var filas = [];
+    nodos.forEach(function (n) {
+      n = filtrarNodo(n, q);
+      if (n) filasNodo(n, 0, vista, filas);
+    });
 
     $('#bt-tbody').html(filas.join(''));
-    $('#bt-vacio').toggle(!filas.length);
+    $('#bt-vacio').text(estado === null ? 'Cargando...'
+      : estado === false ? 'No se pudo cargar la información. Recarga la página para intentarlo de nuevo.'
+      : 'No hay backorders pendientes para mostrar.').toggle(!filas.length);
     actualizarEnlaceExcelTitulos();
+  }
+
+  $('#bt-tabs').on('click', '.nav-link', function (e) {
+    e.preventDefault();
+    $('#bt-tabs .nav-link').removeClass('active').attr('aria-selected', 'false');
+    $(this).addClass('active').attr('aria-selected', 'true');
+    vistaBt = $(this).data('vista');
+    // La búsqueda es de cada pestaña: al cambiar se empieza sin filtro de texto y todo contraído.
+    $('#bt-buscar').val('');
+    plegadoBt = {};
+    expandirBt = false;
+    renderTitulos();
+    $('#tabla-bt').parent().scrollTop(0);
+  });
+  $('#bt-expandir').on('click', function () { expandirBt = !expandirBt; plegadoBt = {}; renderTitulos(); });
+  $('#bt-tbody').on('click', 'tr.bt-plegable', function (e) {
+    if ($(e.target).closest('a').length) return; // los enlaces a pedidos y colegios siguen funcionando
+    var clave = String($(this).data('clave'));
+    plegadoBt[clave] = $(this).attr('data-abierto') !== '1';
+    renderTitulos();
+    $('#bt-tbody tr[data-clave="' + clave + '"] .bt-flecha').trigger('focus');
+  });
+
+  // Pendientes de página web y de pedidos sin adopción: mismos datos de sus propios módulos.
+  function cargarPendientesExternos() {
+    $.getJSON('ajax/fp_datos.php', { accion: 'pedidos', filtro: 'Incompleto' })
+      .done(function (r) { datosBt.web = r && r.ok ? (r.pedidos || []) : false; })
+      .fail(function () { datosBt.web = false; })
+      .always(function () { if (vistaBt === 'web') renderTitulos(); });
+    $.getJSON('php/backorders_sa_datos.php', { estado: 'pendiente' })
+      .done(function (r) { datosBt.sa = r && r.success ? (r.filas || []) : false; })
+      .fail(function () { datosBt.sa = false; })
+      .always(function () { if (vistaBt === 'sa') renderTitulos(); });
   }
 
   // Opciones del desplegable de usuario: los que tienen algún libro pendiente en el período, con
@@ -945,22 +1126,43 @@ $es_admin = $tipo_sesion === 1;
     var idPeriodo = $('#bo-periodo').val();
     var params = idPeriodo ? { id_periodo: idPeriodo } : {};
     $.getJSON('php/backorders_titulos_tabla.php', params, function (resp) {
-      if (!resp.success) return;
-      renderTitulos(resp.titulos);
-    });
+      if (!resp.success) { datosBt.titulos = false; renderTitulos(); return; }
+      ultimosTitulos = resp.titulos || [];
+      datosBt.titulos = true;
+      idsDistribuidores = {};
+      (resp.distribuidores || []).forEach(function (id) { idsDistribuidores[id] = true; });
+      plegadoBt = {}; // las claves de los libros dependen de esta carga
+      llenarFiltroUsuarioTitulos();
+      renderTitulos();
+    }).fail(function () { datosBt.titulos = false; renderTitulos(); });
   }
+  // El Excel corresponde a la pestaña abierta: Libros, Colegios y Distribuidores comparten el
+  // general (libro → usuario → colegio); página web y sin adopción usan el de su módulo.
   function actualizarEnlaceExcelTitulos() {
     var qs = [];
-    var idPeriodo = $('#bo-periodo').val();
-    var idUsr = $('#bt-usuario').val();
-    if (idPeriodo) qs.push('id_periodo=' + encodeURIComponent(idPeriodo));
-    if (idUsr) qs.push('id_usuario=' + encodeURIComponent(idUsr));
-    $('#bt-link-excel').attr('href', 'php/backorders_titulos_excel.php' + (qs.length ? '?' + qs.join('&') : ''));
+    var url = 'php/backorders_titulos_excel.php';
+    if (vistaBt === 'web') {
+      url = 'php/faltantes_paquetes_excel.php';
+      qs.push('estado=faltante');
+      var q = $('#bt-buscar').val().trim().replace(/^#/, '');
+      if (q) qs.push('q=' + encodeURIComponent(q));
+    } else if (vistaBt === 'sa') {
+      url = 'php/backorders_sa_excel.php';
+      qs.push('estado=pendiente');
+    } else {
+      var idPeriodo = $('#bo-periodo').val();
+      var idUsr = $('#bt-usuario').val();
+      if (idPeriodo) qs.push('id_periodo=' + encodeURIComponent(idPeriodo));
+      if (idUsr) qs.push('id_usuario=' + encodeURIComponent(idUsr));
+    }
+    $('#bt-link-excel').attr('href', url + (qs.length ? '?' + qs.join('&') : ''));
   }
+  renderTitulos(); // encabezado y "Cargando..." mientras llegan los datos
+  cargarPendientesExternos();
   cargarTablaTitulos();
   $('#bo-periodo').on('change', cargarTablaTitulos);
 
-  $('#bt-buscar').on('input', function () { renderTitulos(); });
+  $('#bt-buscar').on('input', function () { plegadoBt = {}; renderTitulos(); });
   $('#bt-usuario').on('change', function () { renderTitulos(); });
 
   // ── Cumplimiento de despachos por cliente — usa el mismo #bo-periodo de arriba ──
