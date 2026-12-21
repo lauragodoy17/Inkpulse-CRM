@@ -24,6 +24,15 @@
 	// Tipo de pedido según el Tipo de adopción: 1 libros sueltos, 2 paquetes, 3 ambos (ya no se elige a mano).
 	$_POST['tipo'] = pedido_tipo_segun_adopcion($bdd, $id_colegio_p, $id_periodo_p);
 
+	// El cliente no se toma del formulario: el de la adopción o, si no hay, la cuenta de ventas del asesor (2026-12-21).
+	require_once("../includes/pedido_cliente.php");
+	$cliente_ped = pedido_cliente($bdd, $id_colegio_p, $id_periodo_p);
+	if (!$cliente_ped) {
+		header('Location: ../solicitar_pedido.php?id_colegio='.$id_colegio_p.'&periodo='.$id_periodo_p.'&ink_status=error&ink_msg='.urlencode('El colegio no tiene cliente: defínelo en la pestaña Adopciones. No se guardó el pedido.'));
+		exit;
+	}
+	$_POST['cliente'] = $cliente_ped['id'];
+
 	// Paquetes pedidos ("id_paquete/cantidad/plataforma") → un renglón de libros_pedidos por libro del paquete.
 	$lineas_paquete = pedido_lineas_de_paquetes($bdd, $id_colegio_p, $id_periodo_p, (array)($_POST['paquete'] ?? []));
 	$hay_sueltos = false;

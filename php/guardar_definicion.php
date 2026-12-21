@@ -34,6 +34,31 @@
 	require_once(__DIR__ . "/../includes/sobrecosto_canal.php");
 	sobrecosto_asegurar_columna($bdd);
 	$url_adop = '../colegio.php?codigo='.urlencode($_POST["codigo"] ?? '').'&periodo='.intval($_POST["periodo"]).'&tab=adopciones';
+	// Cliente (2026-12-21): el administrador puede elegir cualquiera, incluso uno de World Office que aún no está en el CRM
+	// ("wo:{id}", se registra aquí en `clientes`); los demás usuarios, solo los del colegio y su zona o el que ya estaba.
+	$cliente_post = trim((string)($_POST['cliente'] ?? ''));
+	if ($cliente_post !== '' && $cliente_post !== '0') {
+		$error_cliente = '';
+		if ((int)$_SESSION['tipo'] === 1) {
+			if (preg_match('/^wo:(\d+)$/', $cliente_post, $m_wo)) {
+				require_once(__DIR__ . "/../includes/backorders_sa_datos.php");
+				$tercero_wo = bsa_tercero_confirmado($bdd, $m_wo[1]);
+				if ($tercero_wo) $_POST['cliente'] = $tercero_wo['id_cliente'];
+				else $error_cliente = 'No se pudo traer el cliente desde World Office. No se guardaron los cambios, intenta de nuevo.';
+			}
+		} else {
+			require_once(__DIR__ . "/../includes/pedido_cliente.php");
+			$st_cli = $bdd->prepare("SELECT cliente FROM recursos WHERE id_colegio = ? AND id_periodo = ?");
+			$st_cli->execute([intval($_POST["id_colegio"]), intval($_POST["periodo"])]);
+			$permitidos = array_column(clientes_para_adopcion($bdd, $_POST["id_colegio"], $_POST["periodo"]), 'id');
+			$permitidos = array_map('strval', array_merge($permitidos, $st_cli->fetchAll(PDO::FETCH_COLUMN)));
+			if (!in_array($cliente_post, $permitidos, true)) $error_cliente = 'Ese cliente no corresponde al colegio ni a su zona. No se guardaron los cambios.';
+		}
+		if ($error_cliente !== '') {
+			header('Location: '.$url_adop.'&ink_status=error&ink_msg='.urlencode($error_cliente));
+			exit;
+		}
+	}
 	// Hasta dos canales de venta: el primero se guarda en id_canal (lo usa el resto de este archivo) y el segundo en id_canal2.
 	$canales_post = canales_del_formulario($_POST["canal"] ?? []);
 	$_POST["canal"] = $canales_post[0] ?? 0;

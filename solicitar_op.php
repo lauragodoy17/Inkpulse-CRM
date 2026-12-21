@@ -95,6 +95,20 @@ if (isset($_POST['pedidos_agp'])) {
   }
 }
 
+// OP de pedidos de venta (2026-12-21): el cliente no se elige, sale de Adopciones o de la cuenta de ventas del asesor
+// (includes/pedido_cliente.php). En una OP agrupada manda el del primer pedido. php/crear_op.php lo resuelve igual.
+$op_cliente_bloqueado = isset($_GET['id_pedido']) || isset($_POST['pedidos_agp']);
+$cliente_op = null;
+$clientes_grupo = [];
+if ($op_cliente_bloqueado) {
+  require_once("includes/pedido_cliente.php");
+  $ids_op = isset($_POST['pedidos_agp']) ? array_values((array)$_POST['pedidos_agp']) : [$_GET['id_pedido']];
+  foreach ($ids_op as $i => $id_ped_op) {
+    $c_op = pedido_cliente_op($bdd, $id_ped_op);
+    if ($i === 0) $cliente_op = $c_op;
+    $clientes_grupo[$c_op['id'] ?? 0] = $c_op['cliente'] ?? 'Sin cliente';
+  }
+}
 
 if (isset($_GET['id_muestreo']) || isset($_GET['id_devol_c'])) {
   
@@ -285,6 +299,8 @@ $show_archivo = !isset($_GET['id_pedido']) && !isset($_GET['id_pedido_dist']) &&
       background-repeat: no-repeat; background-position: right 14px center;
       padding-right: 36px; cursor: pointer;
     }
+    .sop-input[readonly] { background: #eef2f7; color: #475569; cursor: not-allowed; }
+    .sop-hint { font-size: .74rem; color: #6b7280; margin: 0; }
     .sop-textarea { resize: vertical; min-height: 96px; }
     .sop-input[type="file"] { padding: 8px 12px; cursor: pointer; }
 
@@ -587,6 +603,16 @@ $show_archivo = !isset($_GET['id_pedido']) && !isset($_GET['id_pedido_dist']) &&
             <!-- Cliente -->
             <div class="sop-field">
               <label class="sop-label">Cliente<span class="req">*</span></label>
+              <?php if ($op_cliente_bloqueado): ?>
+              <input type="text" class="sop-input" readonly value="<?= htmlspecialchars($cliente_op['cliente'] ?? 'Sin cliente') ?>" />
+              <?php if (!$cliente_op): ?>
+              <p class="sop-hint" style="color:#b91c1c">No se encontró cliente. Defínelo en la pestaña <strong>Adopciones</strong> del colegio.</p>
+              <?php elseif (count($clientes_grupo) > 1): ?>
+              <p class="sop-hint" style="color:#b45309">Los pedidos agrupados tienen clientes distintos (<?= htmlspecialchars(implode(', ', $clientes_grupo)) ?>). La OP queda con el del primer pedido.</p>
+              <?php else: ?>
+              <p class="sop-hint"><?= ['adopcion' => 'Cliente definido en la pestaña Adopciones del colegio.', 'asesor' => 'La adopción no tiene cliente: se usa la cuenta del asesor del colegio.', 'pedido' => 'Cliente guardado en el pedido.'][$cliente_op['origen']] ?></p>
+              <?php endif; ?>
+              <?php else: ?>
               <select name="cliente" id="cliente" required>
                 <option value="">Seleccionar</option>
                 <?php
@@ -605,6 +631,7 @@ $show_archivo = !isset($_GET['id_pedido']) && !isset($_GET['id_pedido_dist']) &&
                   endif;
                 ?>
               </select>
+              <?php endif; ?>
             </div>
 
             <!-- Responsable -->
@@ -683,7 +710,7 @@ $show_archivo = !isset($_GET['id_pedido']) && !isset($_GET['id_pedido_dist']) &&
 
           <!-- Guardar -->
           <div class="sop-actions">
-            <button type="submit" class="sop-btn-save">
+            <button type="submit" class="sop-btn-save"<?= $op_cliente_bloqueado && !$cliente_op ? ' disabled style="opacity:.45;cursor:not-allowed"' : '' ?>>
               <i class="bi bi-floppy2-fill"></i> Guardar
             </button>
           </div>
@@ -707,7 +734,7 @@ $show_archivo = !isset($_GET['id_pedido']) && !isset($_GET['id_pedido_dist']) &&
 
 <script>
   $(document).ready(function () {
-    $('#cliente').select2({
+    $('select#cliente').select2({
       placeholder: 'Seleccionar cliente',
       allowClear: true,
       width: '100%',

@@ -27,6 +27,10 @@
   $req = $bdd->prepare($sql); $req->execute();
   $op  = $req->fetch();
 
+  // OP de pedidos de venta: el cliente no se puede cambiar (2026-12-21).
+  require_once("includes/pedido_cliente.php");
+  $cliente_fijo_op = $op && op_cliente_fijo($bdd, $op['opid']);
+
   // Asesor (tipo 3), distribuidor (tipo 6) y el usuario id=69 nunca pueden
   // ver ni tocar el módulo de despacho (buscador de documento, historial de
   // documentos, formulario "Registrar despacho" ni los botones Guardar/
@@ -440,6 +444,9 @@
                   <p class="op-field-label">Cliente</p>
                   <?php if ($op['estado'] == 4): ?>
                     <p class="op-val"><?= htmlspecialchars($op['cliente']) ?></p>
+                  <?php elseif ($cliente_fijo_op): ?>
+                    <p class="op-val" title="El cliente de una OP de pedido de venta no se puede cambiar"><i class="bi bi-lock-fill"></i> <?= htmlspecialchars($op['cliente']) ?></p>
+                    <input type="hidden" name="cliente" id="cliente" value="<?= (int)$op['cid'] ?>">
                   <?php else: ?>
                     <select name="cliente" id="cliente">
                       <?php
@@ -1124,7 +1131,7 @@
 
     <script>
       $(document).ready(function(){
-        $('#cliente').select2({
+        $('select#cliente').select2({
           placeholder: 'Seleccionar cliente',
           allowClear: true,
           minimumResultsForSearch: 0,

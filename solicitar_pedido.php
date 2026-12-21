@@ -18,19 +18,10 @@ $cole_info    = $bdd->query("SELECT colegio, direccion FROM colegios WHERE id={$
 $periodo_info = $bdd->query("SELECT periodo FROM periodos WHERE id={$periodo_id}")->fetch();
 $tipos_doc    = $bdd->query("SELECT id, tipo, descrip FROM tipo_doc WHERE act=1")->fetchAll();
 
-// Cliente definido en la pestaña Adopciones para este colegio/período (editable aquí también).
-// clientes tiene ~10.000 filas: se resuelve solo el ya seleccionado y el resto se busca por AJAX.
-$stmt_cliente_adop = $bdd->prepare("SELECT cliente FROM recursos WHERE id_colegio=? AND id_periodo=?");
-$stmt_cliente_adop->execute([$id_colegio, $periodo_id]);
-$rec_cliente = $stmt_cliente_adop->fetch();
-$cliente_predet = !empty($rec_cliente['cliente']) ? $rec_cliente['cliente'] : '';
-
-$cliente_sel = null;
-if ($cliente_predet !== '') {
-    $stmt_cl_sel = $bdd->prepare("SELECT id, cliente FROM clientes WHERE id=?");
-    $stmt_cl_sel->execute([$cliente_predet]);
-    $cliente_sel = $stmt_cl_sel->fetch();
-}
+// Cliente fijo (2026-12-21): el de la pestaña Adopciones o, si no hay, la cuenta AA{año} de ventas del asesor del colegio.
+// Aquí solo se muestra; php/pedido.php lo vuelve a resolver al guardar.
+require_once("includes/pedido_cliente.php");
+$cliente_ped = pedido_cliente($bdd, $id_colegio, $periodo_id);
 
 // Venta directa - Eureka (2026-11-25): pregunta opcional de fecha de venta (una de las registradas en el colegio, sin las
 // canceladas). Ver leer_pedido_vd_opcional. El responsable del colegio va en la adopción, no en el pedido.
@@ -151,27 +142,7 @@ if (in_array($_SESSION['tipo'], [1, 3, 10])) {
     }
     .sop-textarea { resize: vertical; min-height: 90px; }
 
-    /* Select2 para Cliente */
-    #cliente + .select2-container { width: 100% !important; }
-    #cliente + .select2-container .select2-selection--single {
-      height: 42px; border: 1.5px solid #d1d5db; border-radius: 8px;
-      background: #f9fafb; display: flex; align-items: center;
-      padding: 0 14px; font-size: .875rem; color: #1e293b;
-      transition: border-color .15s, box-shadow .15s;
-    }
-    #cliente + .select2-container .select2-selection--single .select2-selection__rendered { padding:0; line-height:normal; color:#1e293b; font-size:.875rem; }
-    #cliente + .select2-container .select2-selection--single .select2-selection__placeholder { color:#9ca3af; }
-    #cliente + .select2-container .select2-selection--single .select2-selection__arrow { height:40px; right:10px; }
-    #cliente + .select2-container--open .select2-selection--single,
-    #cliente + .select2-container--focus .select2-selection--single {
-      border-color:#2563eb; background:#fff; box-shadow:0 0 0 3px rgba(37,99,235,.12);
-    }
-    .select2-dropdown { border:1.5px solid #d1d5db; border-radius:8px; box-shadow:0 4px 20px rgba(15,23,42,.10); }
-    .select2-search--dropdown { padding:8px; }
-    .select2-search--dropdown .select2-search__field { border:1.5px solid #d1d5db; border-radius:7px; padding:7px 12px; font-size:.85rem; outline:none; }
-    .select2-search--dropdown .select2-search__field:focus { border-color:#2563eb; }
-    .select2-results__option { font-size:.875rem; padding:8px 14px; }
-    .select2-results__option--highlighted { background:#2563eb !important; }
+    .sop-input[readonly] { background: #eef2f7; color: #475569; cursor: not-allowed; }
 
     /* Books table */
     .sp-books-wrap { overflow-x: auto; margin-bottom: 24px; border-radius: 10px; border: 1px solid #e2e8f0; }
@@ -322,12 +293,15 @@ if (in_array($_SESSION['tipo'], [1, 3, 10])) {
 
               <div class="sop-field">
                 <label class="sop-label">Cliente<span class="req">*</span></label>
-                <select name="cliente" id="cliente" required>
-                  <option value="">Seleccionar cliente</option>
-                  <?php if ($cliente_sel): ?>
-                  <option value="<?= $cliente_sel['id'] ?>" selected><?= htmlspecialchars($cliente_sel['cliente']) ?></option>
-                  <?php endif; ?>
-                </select>
+                <input type="text" class="sop-input" id="cliente" readonly
+                       value="<?= htmlspecialchars($cliente_ped['cliente'] ?? 'Sin cliente') ?>" />
+                <?php if (!$cliente_ped): ?>
+                <p class="sop-hint" style="color:#b91c1c">El colegio no tiene cliente en la adopción y no se encontró la cuenta de ventas del asesor. Defínelo en la pestaña <strong>Adopciones</strong> del colegio.</p>
+                <?php elseif ($cliente_ped['origen'] === 'asesor'): ?>
+                <p class="sop-hint">La adopción no tiene cliente: se usa la cuenta del asesor del colegio.</p>
+                <?php else: ?>
+                <p class="sop-hint">Cliente definido en la pestaña Adopciones del colegio.</p>
+                <?php endif; ?>
               </div>
 
               <div class="sop-field">
@@ -503,7 +477,7 @@ if (in_array($_SESSION['tipo'], [1, 3, 10])) {
             <input type="hidden" name="id_colegio" value="<?= $id_colegio ?>">
             <input type="hidden" name="periodo"    value="<?= $periodo_id ?>">
 <button type="submit" class="sop-btn-save" id="solicitar"
-<?= ($periodo_info["periodo"] >= 2027 && !$tiene_archivo)
+<?= (!$cliente_ped || ($periodo_info["periodo"] >= 2027 && !$tiene_archivo))
     ? 'disabled style="opacity:.45;cursor:not-allowed;pointer-events:none"'
     : '' ?>>
     <i class="bi bi-floppy2-fill"></i> Solicitar pedido
@@ -524,27 +498,6 @@ if (in_array($_SESSION['tipo'], [1, 3, 10])) {
 <script src="vendors/scripts/process.js"></script>
 <script src="vendors/scripts/layout-settings.js"></script>
 <script>
-$(document).ready(function () {
-  $('#cliente').select2({
-    placeholder: 'Seleccionar cliente',
-    allowClear: true,
-    width: '100%',
-    minimumInputLength: 2,
-    ajax: {
-      url: 'ajax/buscar_clientes.php',
-      dataType: 'json',
-      delay: 300,
-      data: function (params) { return { q: params.term }; },
-      processResults: function (data) { return { results: data }; }
-    },
-    language: {
-      inputTooShort: function () { return 'Escribe al menos 2 letras para buscar...'; },
-      noResults:  function () { return 'Sin resultados'; },
-      searching:  function () { return 'Buscando...'; }
-    }
-  });
-});
-
 /* ── Libros: poblado de hidden inputs ─────────────────────── */
 function buildLibroVal(key) {
   var $qty   = $('#cantidad' + key);

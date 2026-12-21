@@ -7,6 +7,7 @@
 	require_once("../includes/historial_documento_op.php");
 	require_once("../includes/documentos_wo_usados.php");
 	require_once("../includes/excedentes_despacho.php");
+	require_once("../includes/pedido_cliente.php");
 
 	header("Content-Type:text/html;charset=utf-8");
 
@@ -142,7 +143,7 @@
 		$upd->execute([
 			$_POST['tipo_doc'] ?? null,
 			$n_doc,
-			$_POST['cliente'] ?? null,
+			op_cliente_fijo($bdd, $op_id) ?? ($_POST['cliente'] ?? null), // OP de pedido de venta: conserva el suyo
 			$valor,
 			$op_id,
 		]);

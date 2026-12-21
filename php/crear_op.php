@@ -21,6 +21,23 @@
 			exit;
 		}
 
+		// OP de pedidos de venta: el cliente no se toma del formulario (2026-12-21, ver includes/pedido_cliente.php).
+		$id_ped_cliente = !empty($_POST['pedidos_agp']) ? reset($_POST['pedidos_agp']) : ($_POST['id_pedido'] ?? 0);
+		if (!empty($id_ped_cliente)) {
+			require_once("../includes/pedido_cliente.php");
+			$cliente_op = pedido_cliente_op($bdd, $id_ped_cliente);
+			if (!$cliente_op) {
+				$msg = 'El colegio no tiene cliente: defínelo en la pestaña Adopciones. No se generó la OP.';
+				if (!empty($_POST['pedidos_agp'])) {
+					echo htmlspecialchars($msg) . ' <a href="javascript:history.back()">Volver</a>';
+					exit;
+				}
+				header('Location: ../solicitar_op.php?id_pedido=' . intval($id_ped_cliente) . '&ink_status=error&ink_msg=' . urlencode($msg));
+				exit;
+			}
+			$_POST['cliente'] = $cliente_op['id'];
+		}
+
 		header("Content-Type:text/html;charset=utf-8");	
 	
 		$dir_subida = $_SERVER['DOCUMENT_ROOT'] .'/adjuntos/';

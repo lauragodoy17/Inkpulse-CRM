@@ -12,6 +12,7 @@ require_once("../conexion/bdd.php");
 require_once("../includes/historial_documento_op.php");
 require_once("../includes/documentos_wo_usados.php");
 require_once("../includes/excedentes_despacho.php");
+require_once("../includes/pedido_cliente.php");
 
 header('Content-Type: application/json; charset=utf-8');
 
@@ -74,7 +75,7 @@ try {
     $upd->execute([
         $tipo_doc !== '' ? $tipo_doc : null,
         $n_doc,
-        $cliente !== '' ? $cliente : null,
+        op_cliente_fijo($bdd, $op_id) ?? ($cliente !== '' ? $cliente : null), // OP de pedido de venta: conserva el suyo
         $valor,
         $op_id,
     ]);

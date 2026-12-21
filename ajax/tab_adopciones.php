@@ -2055,7 +2055,7 @@ JS;
                                 placeholder: "Seleccionar cliente...", 
                                 width: "100%", 
                                 dropdownParent: $("#adopciones"), 
-                                minimumInputLength: 2, 
+                                minimumInputLength: 0, // lista corta: los clientes del colegio y su zona salen sin escribir
                                 ajax: { 
                                     url: "ajax/buscar_clientes_adop.php", 
                                     dataType: "json", 
@@ -2063,7 +2063,8 @@ JS;
                                     data: function (params) { 
                                         return { 
                                             q: params.term, // Término de búsqueda actual
-                                            periodo: '.$_GET["periodo"].', // <--- Tu nuevo parámetro estático
+                                            periodo: '.(int)$_GET["periodo"].',
+                                            colegio: '.(int)$_GET["colegio"].'
                                             
                                         }; 
                                     }, 
@@ -2072,8 +2073,7 @@ JS;
                                     } 
                                 }, 
                                 language: { 
-                                    inputTooShort: function () { return "Escribe al menos 2 letras para buscar..."; }, 
-                                    noResults: function () { return "Sin resultados"; }, 
+                                    noResults: function () { return "No hay clientes con ese nombre"; }, 
                                     searching: function () { return "Buscando..."; } 
                                 } 
                             });
